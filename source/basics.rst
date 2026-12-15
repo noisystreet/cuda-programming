@@ -89,26 +89,85 @@
 
 可以看到H2D、D2H和D2D的带宽数据。
 
-NVIDIA GPU硬件和执行模型
-----------------------------
+NVIDIA GPU 硬件结构
+------------------------
 
 GPU与CPU相比，具有更强的计算能力，但是GPU只是一种协处理器，需要在CPU的作用下才能完成计算任务。将CPU侧称为host，GPU侧称为device，数据通常是从CPU拷贝到GPU后，在GPU上进行计算，完成后再拷贝回CPU。
 
-**NVIDIA GPU的计算单元**
+两者在设计取向上差别很大：CPU 用少量核心配合大容量缓存和复杂的乱序执行、分支预测来压低单线程延迟；GPU 用大量简单核心配合硬件多线程（warp 切换）来提高吞吐。这决定了 CUDA 编程的基本思路——**让足够多的线程同时做同类计算，并尽量合并访存**。
 
-+ SM [#sm]_
-+ CUDA core
-+ Tensor core: 用来完成矩阵乘加运算
+SM 与计算单元
+````````````````````````````````````````````````
 
-**NVIDIA GPU的内存层次**
+SM（Streaming Multiprocessor，流多处理器）是 GPU 上独立的调度与执行单元，一个 SM 内部结构大致如下（以 sm_89 为例） [#sm]_：
 
-+ Register
-+ L1/Shared memory (SMEM)
-+ Read-only memory
-+ L2 cache
-+ Global memory
++ 4 个处理块（processing block），每个处理块有一个独立的 warp 调度器和 32 个 FP32 core
++ 共 128 个 FP32 core，其中 16 个同时支持 INT32 指令，因此整数与浮点运算可以并行发射
++ 4 个第四代 Tensor Core，专门做矩阵乘加，是深度学习算力的主要来源
++ 16 个 SFU（Special Function Unit），负责 ``sin`` 、 ``exp`` 、 ``rsqrt`` 等超越函数
++ 64K 个 32 位寄存器，以及最多 100 KB 的 shared memory / L1 缓存（二者共享同一块片上存储）
 
-.. [#sm] https://stevengong.co/notes/Streaming-Multiprocessor
+本机的 RTX 4060 Laptop 有 24 个 SM，所以 FP32 core 总数是 24 × 128 = 3072，这正是 ``deviceQuery`` 里 CUDA Cores 一栏的数字来源。
+
+需要注意 CUDA core 和 Tensor core 的分工完全不同：前者做标量加减乘除，后者以矩阵分片为单位做乘累加。同一份代码用不用 Tensor Core，算力相差可以到一到两个数量级，因此矩阵类计算要优先考虑走 Tensor Core（见 :doc:`examples` 中的 WMMA 一节）。
+
+这些参数都可以在运行时查询，不必死记：
+
+.. code-block:: cuda
+
+    cudaDeviceProp prop{};
+    cudaGetDeviceProperties(&prop, 0);
+    std::printf("SM count: %d, threads per SM: %d\n", prop.multiProcessorCount,
+                prop.maxThreadsPerMultiProcessor);
+    std::printf("registers per SM: %d, shared per SM: %zu\n",
+                prop.regsPerMultiprocessor, prop.sharedMemPerMultiprocessor);
+
+内存层次
+````````````````````````````````````````````````
+
+CUDA 的内存层次决定了程序能跑多快，按距离计算单元的远近分为：
+
++ Register：线程私有，编译器分配，速度最快，但数量有限（每个线程最多 255 个）
++ Shared memory：block 内所有线程共享，片上存储，由程序员显式管理，是分块算法的关键
++ L1 / Read-only cache：block 内隐含共享，由硬件自动管理，无法显式控制
++ L2 cache：整个 GPU 共享，所有 SM 的访存都会经过它
++ Global memory：显存，容量最大、延迟最高，也是 H2D / D2H 拷贝的对象
+
+下表给出量级参考（不同架构会有出入，具体数值建议用 microbenchmark 实测）：
+
+.. list-table::
+   :header-rows: 1
+
+   * - 层次
+     - 作用域
+     - 生命周期
+     - 访问延迟（量级）
+   * - Register
+     - 线程
+     - kernel
+     - 1 cycle
+   * - Shared memory
+     - block
+     - block
+     - 20 ~ 30 cycles
+   * - L1 / Read-only
+     - block
+     - block
+     - 30 cycles
+   * - L2
+     - 设备
+     - 进程
+     - 约 200 cycles
+   * - Global memory
+     - 设备
+     - 进程
+     - 400 ~ 800 cycles
+   * - Host memory（pinned）
+     - 主机
+     - 进程
+     - 微秒级（PCIe / NVLink）
+
+延迟之外还要看带宽：以本机为例，显存带宽约 256 GB/s（128-bit 位宽 × 8 Gbps），而跨 PCIe 的拷贝通常只有 20 ~ 30 GB/s，相差一个数量级。所以能用一次大拷贝解决的事情，不要拆成很多次小拷贝。
 
 Compute Capabilities
 ````````````````````````````````````````````````
@@ -118,6 +177,27 @@ Compute Capabilities
 `"The compute capability of a device is represented by a version number, also sometimes called its “SM version”. This version number identifies the features supported by the GPU hardware and is used by applications at runtime to determine which hardware features and/or instructions are available on the present GPU."`
 
 `"The compute capability comprises a major revision number X and a minor revision number Y and is denoted by X.Y."`
+
+编译时的 ``-arch=sm_XY`` 与运行时的 ``X.Y`` 指的是同一件事。常见对应关系：
+
+.. list-table::
+   :header-rows: 1
+
+   * - Compute Capability
+     - 架构
+     - 代表产品
+   * - 7.5
+     - Turing
+     - GTX 1650 / RTX 20 系
+   * - 8.0
+     - Ampere（数据中心）
+     - A100
+   * - 8.6 / 8.9
+     - Ampere（消费级）/ Ada
+     - RTX 30 系 / RTX 40 系
+   * - 9.0
+     - Hopper
+     - H100
 
 对于8.x（8 for devices based on the NVIDIA Ampere GPU architecture） [#cc_example]_：
 
@@ -136,14 +216,128 @@ Compute Capabilities
 
 .. [#compute_capability] https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#compute-capability
 .. [#cc_example] https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#compute-capabilities
+.. [#sm] https://stevengong.co/notes/Streaming-Multiprocessor
 
 + https://www.myzhar.com/blog/tutorials/tutorial-nvidia-gpu-cuda-compute-capability/
 + `warp深度解析 <https://blog.51cto.com/u_15127500/3641722>`_
 + `Warp Scheduling and Divergence <https://cse.iitkgp.ac.in/~soumya/hp3/slides/warp-divr.pdf>`_
 + `CUDA Refresher <https://developer.nvidia.com/blog/tag/cuda-refresher>`_
 
-kernel函数 [#cuda_kernel]_
+SIMT 执行模型
+------------------------
+
+CUDA 采用 SIMT（Single Instruction, Multiple Threads）模型：程序员写的是单线程视角的标量代码，硬件把 32 个线程打包成一个 warp，用同一套指令发射单元驱动它们执行同一条指令。
+
+线程组织与索引
 ````````````````````````````````````````````````
+
+一个 kernel 启动时的线程组织分三层，都可以用 ``dim3`` 定义成一维、二维或三维：
+
++ grid：一次 launch 启动的所有 block，维度是 ``gridDim`` ，当前 block 的坐标是 ``blockIdx``
++ block：一个 block 内的所有线程，维度是 ``blockDim`` ，当前线程的坐标是 ``threadIdx``
++ thread：最小编程单位
+
+对一维数据，全局索引是：
+
+.. code-block:: cuda
+
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+
+处理二维数据（如图像、矩阵）时，用二维 grid 和二维 block 更直观，坐标不要写反：
+
+.. code-block:: cuda
+
+    // block(32, 32)，grid((n + 31) / 32, (m + 31) / 32)
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+    if (row < m && col < n) {
+        out[row * n + col] = in[row * n + col];
+    }
+
+几个容易踩的约束：
+
++ ``blockDim.x * blockDim.y * blockDim.z`` 不能超过 1024（``prop.maxThreadsPerBlock``）
++ grid 的每一维上限是 2^31 - 1，block 每一维上限是 1024，实际程序按数据规模反推 grid
++ 线程总数一般不是 block 大小的整数倍，必须做边界检查，否则会越界读写
++ 硬件只保证 block 之间独立、执行顺序不确定，因此不要假设 block A 先于 block B 执行
+
+warp 与指令执行
+````````````````````````````````````````````````
+
+warp 是调度的基本单位，大小固定为 32 个线程（``prop.warpSize``）。一个 block 的线程会被按 ``threadIdx.x`` 顺序切成若干个 warp，例如 block = 256 时有 8 个 warp。
+
+理解 warp 有三个直接后果：
+
++ 同一个 warp 内的 32 个线程执行的是**同一条指令**，只是操作的数据不同，所以线程级并行不会减少指令条数
++ 内存访问以 warp 为单位合并（coalescing）：32 个线程访问连续地址时只需一次事务，跨得越散事务越多
++ warp 是延迟隐藏的粒度：一个 warp 阻塞在访存上时，调度器切换到其他常驻 warp 继续发射，这就是 GPU 不需要乱序执行也能跑满的原因
+
+从 Volta 开始硬件支持独立线程调度（independent thread scheduling），warp 内的线程可以各自推进到不同位置，但为兼容旧代码，仍然需要 ``__syncwarp()`` 显式同步同一 warp 内的线程。
+
+warp 分歧（divergence）
+````````````````````````````````````````````````
+
+如果一个 warp 内的线程走了不同的分支，硬件无法同时执行两条路径，只能先执行一条、把不满足条件的 lane 屏蔽掉，再执行另一条。此时 warp 的吞吐按分支数摊薄。
+
+``examples/08_warp_divergence.cu`` 把这件事量化了出来：两个 kernel 的有效计算量完全相同，区别只是一个把工作放在按 lane 劈开的分支里，另一个所有 lane 均匀分担。
+
+.. code-block:: cuda
+
+    // 分歧：只有 lane < 16 的线程进入循环，另外 16 个 lane 只能等待
+    int lane = threadIdx.x & 31;
+    float acc = in[idx];
+    if (lane < 16) {
+        for (int i = 0; i < 2 * kIters; ++i) {
+            acc = acc * 1.0000001f + 1.0f;
+        }
+    }
+    out[idx] = acc;
+
+在 RTX 4060 Laptop 上的实测结果是分歧版本耗时约为无分歧版本的 1.99 倍，与"一半 lane 闲置"的预期一致。
+
+减少分歧的常用手段：
+
++ 让分支条件按 warp 对齐，而不是按 lane 交错，例如用 ``threadIdx.x / 32`` 而不是 ``threadIdx.x % 2``
++ 把分支改成无分支写法，用乘法或三元运算符让编译器生成选择指令（predication）
++ 把同类工作集中到一起，例如按元素类型或大小把数据分段后再分派 kernel
+
+occupancy
+````````````````````````````````````````````````
+
+occupancy 指 SM 上实际驻留的 warp 数占最大可驻留 warp 数的比例。它决定了有多少 warp 可以用来隐藏延迟，因此是调优时最常看的指标之一。
+
+限制 occupancy 的资源有四类，取其中最紧的一项：
+
++ 线程数：每个 SM 最多 1536 个线程（sm_89），即 48 个 warp
++ 寄存器：每个 SM 有 65536 个寄存器，每线程用的越多，能驻留的线程越少
++ shared memory：每个 SM 共 100 KB，每个 block 最多 48 KB（opt-in 后可到 99 KB）
++ block 数：每个 SM 最多 24 个 block
+
+以 block = 256 线程、每线程 32 个寄存器、不用 shared memory 为例：
+
+.. code-block:: bash
+
+    寄存器限制：65536 / (256 * 32) = 8 个 block
+    线程限制：  1536 / 256       = 6 个 block
+    block 限制：24 个 block
+    → 实际驻留 6 个 block，即 1536 线程 / 48 warp，occupancy = 100%
+
+如果每线程寄存器涨到 64，寄存器只剩 4 个 block，occupancy 降到 66.7%；如果每个 block 需要 48 KB shared memory，就只能驻留 2 个 block，occupancy 降到 33%。
+
+运行时可以直接问编译器算好的结果，不用手算：
+
+.. code-block:: cuda
+
+    int blocks = 0;
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, kernel, 256, 0);
+    int warps = blocks * 256 / prop.warpSize;
+
+也可以用 ``__launch_bounds__(maxThreadsPerBlock, minBlocksPerMultiprocessor)`` 告诉编译器"我至少要驻留几个 block"，让它主动限制寄存器用量；``nvcc -Xptxas -v`` 会打印每个 kernel 实际使用的寄存器数和 shared memory 大小。
+
+需要强调的是 occupancy 不是越高越好。计算密集型 kernel 往往访存少、依赖链短，低 occupancy 也能跑满流水线；而寄存器用得多通常意味着更少的重复访存，盲目压低寄存器反而更慢。正确的做法是先测再调，具体流程见 :doc:`performance`。
+
+kernel函数 [#cuda_kernel]_
+------------------------------
 
 CUDA对c++语言进行了拓展，使用kernel函数来定义在NVIDIA GPU上执行的代码。
 
@@ -168,6 +362,8 @@ CUDA对c++语言进行了拓展，使用kernel函数来定义在NVIDIA GPU上执
         vec_add<<<grid, block>>>(d_a, d_b, d_c, n);
         // ... 同步、拷贝结果回主机并释放内存 ...
     }
+
+执行配置 ``<<<grid, block>>>`` 的三个部分：grid 维度、block 维度，以及可选的第三个参数——动态 shared memory 字节数；第四个参数是 stream，默认使用默认流。launch 是异步的，出错要单独用 ``cudaGetLastError()`` 检查，示例中的 ``CUDA_CHECK_LAST()`` 就是封装。
 
 两点需要特别注意：
 
