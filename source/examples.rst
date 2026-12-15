@@ -1,212 +1,238 @@
-更多例子
+示例程序
 ============
 
+本章示例源码位于仓库根目录的 ``examples/`` 下，均包含错误检查和结果校验，可直接编译运行：
+
+.. code-block:: bash
+
+    make -C examples        # 编译全部示例，产物在 examples/bin/ 下
+    make -C examples run    # 依次运行全部示例
+    make -C examples clean  # 清理编译产物
+
 数组相加
-````````````````````````````````````````````````
+------------
 
-矩阵乘法
-````````````````````````````````````````````````
-
-+ https://bluewaters.ncsa.illinois.edu/liferay-content/image-gallery/content/BLA-final
-+ https://www.quantstart.com/articles/Matrix-Matrix-Multiplication-on-the-GPU-with-Nvidia-CUDA/
-+ 矩阵乘法的 CUDA 实现、优化及性能分析
-+ https://developer.nvidia.com/blog/programming-tensor-cores-cuda-9/
- 
-event
-````````````````````````````````````````````````
-
-https://www.bbsmax.com/A/mo5k6k1LJw/
-CUDA  events可以用来控制同步，包括cpu/gpu的同步、gpu上不同engine的同步和gpu之间的同步。
-此外，Event可以用来检查gpu的操作时长。它能够向CUDA  stream进行记录（record），cpu会等待event记录的这个地方完成才能执行下一步。所以Event可以统计GPU上面某一个任务或者代码段的精确运行时间。
+向量加法演示最基本的线程索引计算、边界检查和主机/设备间数据传输。核心 kernel 如下，完整代码见 ``examples/02_vector_add.cu``：
 
 .. code-block:: cuda
-    :linenos:
 
-    cudaEvent_t start_k1, stop_k1,
-    //创建event
-    cudaEventCreate(&start_k1);
-    cudaEventCreate(&start_k2);
+    __global__ void vec_add(const float* a, const float* b, float* c, int n) {
+        int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        if (idx < n) {
+            c[idx] = a[idx] + b[idx];
+        }
+    }
 
-    cudaEventRecord(start_k1);
-    ... //some device code
-    cudaEventRecord(stop_k1);
-    //计算时间之前进行event sync
-    cudaEventSynchronize(start_k1);
-    cudaEventSynchronize(stop_k1);
-    cudaEventElapsedTime(&milliseconds_k1, start_k1, stop_k1);
-    //销毁event
-    cudaEventDestroy(start_k1)
-    cudaEventDestroy(stop_k1)
+    // 启动时按元素总数向上取整计算 block 数量
+    const int block = 256;
+    const int grid = (n + block - 1) / block;
+    vec_add<<<grid, block>>>(d_a, d_b, d_c, n);
+
+主机侧调用顺序为：``cudaMalloc`` 分配设备内存 → ``cudaMemcpy`` 拷贝输入 → 启动 kernel → ``cudaDeviceSynchronize``（或隐式同步的 ``cudaMemcpy``）等待完成 → 拷贝结果回主机 → ``cudaFree`` 释放。
+
+矩阵乘法
+------------
+
+朴素实现让每个线程计算输出矩阵的一个元素，但重复从全局内存读取 A 和 B。分块（tiling）实现让一个 block 协作把数据分块加载到 shared memory，再在片上复用，示例见 ``examples/06_matmul_tiled.cu``：
+
+.. code-block:: cuda
+
+    constexpr int TILE = 16;
+
+    __global__ void matmul_tiled(const float* a, const float* b, float* c,
+                                 int m, int n, int k) {
+        __shared__ float as[TILE][TILE];
+        __shared__ float bs[TILE][TILE];
+
+        int row = blockIdx.y * TILE + threadIdx.y;
+        int col = blockIdx.x * TILE + threadIdx.x;
+        float sum = 0.0f;
+
+        for (int tile_k = 0; tile_k < k; tile_k += TILE) {
+            int a_col = tile_k + threadIdx.x;
+            int b_row = tile_k + threadIdx.y;
+            as[threadIdx.y][threadIdx.x] =
+                (row < m && a_col < k) ? a[row * k + a_col] : 0.0f;
+            bs[threadIdx.y][threadIdx.x] =
+                (b_row < k && col < n) ? b[b_row * n + col] : 0.0f;
+            __syncthreads();
+
+            for (int t = 0; t < TILE; ++t) {
+                sum += as[threadIdx.y][t] * bs[t][threadIdx.x];
+            }
+            __syncthreads();
+        }
+
+        if (row < m && col < n) {
+            c[row * n + col] = sum;
+        }
+    }
+
+注意每次迭代末尾的 ``__syncthreads()`` 不能省略，否则下一轮加载会覆盖其他线程尚未读完的 shared memory 数据。在 RTX 4060 上以 512×512×512 测试，该实现相对朴素实现约有明显加速；Tensor Core 实现见后文。
+
+event
+------------
+
+CUDA event 可以用于同步（CPU/GPU、流之间），也可以用来统计 GPU 上某个任务或代码段的运行时间。它记录在 stream 上，属于异步操作，必须等待事件完成后才能读取时间：
+
+.. code-block:: cuda
+
+    cudaEvent_t start, stop;
+    cudaEventCreate(&start);
+    cudaEventCreate(&stop);
+
+    cudaEventRecord(start);
+    kernel<<<grid, block>>>(...);
+    cudaEventRecord(stop);
+
+    // 等待 stop 事件完成，再统计 start 到 stop 之间的耗时
+    cudaEventSynchronize(stop);
+
+    float milliseconds = 0.0f;
+    cudaEventElapsedTime(&milliseconds, start, stop);
+
+    cudaEventDestroy(start);
+    cudaEventDestroy(stop);
+
+计时前通常先执行一次预热，避免首次 launch 和缓存未命中影响结果；统计较短 kernel 时可以循环多次后取平均值。完整示例见 ``examples/03_event_timing.cu``。
+
+参考：https://www.bbsmax.com/A/mo5k6k1LJw/
 
 stream
-````````````````````````````````````````````````
+------------
 
-#. https://developer.nvidia.com/blog/gpu-pro-tip-cuda-7-streams-simplify-concurrency/
-#. https://lulaoshi.info/gpu/python-cuda/streams.html
+CUDA stream 用来管理执行单元的并发操作：同一个 stream 内的操作按序执行，不同 stream 之间的操作可以并发。前面的 block 和 thread 用于 kernel 内的并行，stream 则用于任务级并行。
 
-CUDA streams用来管理执行单元的并发操作，在一个流中，操作是串行的按序执行的，但是在不同的流中操作就可以同时执行。前面的block和thread用于kernel内的并行，
-
-由于异构计算的硬件特性，CUDA中以下操作是相互独立的：
+由于异构计算的硬件特性，CUDA 中以下操作是相互独立的：
 
 + 主机端上的计算
 + 设备端的计算（核函数）
 + 数据从主机和设备间相互拷贝
 + 数据从设备内拷贝或转移
-+ 数据从多个GPU设备间拷贝或转移
-  
-针对这种互相独立的硬件架构，CUDA使用多流作为一种高并发的方案：把一个大任务中的上述几部分拆分开，放到多个流中，每次只对一部分数据进行拷贝、计算和回写，并把这个流程做成流水线。因为数据拷贝不占用计算资源，计算不占用数据拷贝的总线（Bus）资源，因此计算和数据拷贝完全可以并发执行。将数据拷贝和函数计算重叠起来，形成流水线，能获得非常大的性能提升。
-通过使用stream，则可以实现：
++ 数据从多个 GPU 设备间拷贝或转移
 
-+ 多个kernel的并发
-+ kernel计算和数据拷贝的重叠
-+ CPU和GPU的并发
-+ 多GPU的并发
+针对这种互相独立的硬件架构，CUDA 使用多流作为一种高并发的方案：把一个大任务中的上述几部分拆分开，放到多个流中，每次只对一部分数据进行拷贝、计算和回写，并把这个流程做成流水线。因为数据拷贝不占用计算资源，计算不占用数据拷贝的总线（Bus）资源，因此计算和数据拷贝完全可以并发执行。将数据拷贝和函数计算重叠起来，形成流水线，能获得非常大的性能提升。
 
-例子，memcpy和kernel执行分别在四个stream中并发执行：
+通过使用 stream，可以实现：
 
-.. code-block:: bash
-    :linenos:
++ 多个 kernel 的并发
++ kernel 计算和数据拷贝的重叠
++ CPU 和 GPU 的并发
++ 多 GPU 的并发
 
-    cudaStream_t stream1, stream2, stream3, stream4 ;
-    cudaStreamCreate(&stream1) ;
-    cudaStreamCreate(&stream2) ;
+示例：把数据分成四块，在四个 stream 中分别执行 H2D 拷贝、kernel 计算和 D2H 拷贝。主机端缓冲区需要使用 ``cudaMallocHost`` 分配 page-locked 内存，异步拷贝才能真正与计算重叠：
 
-    ...
-    cudaMalloc(&dev1, size) ;
-    cudaMallocHost(&host1, size) ;
-    …
-    cudaMemcpyAsync(dev1, host1, size, H2D, stream1) ;
-    kernel2 <<< grid, block, 0, stream2 >>>(…, dev2, …) ;
-    kernel3 <<< grid, block, 0, stream3 >>>(…, dev3, …) ;
-    cudaMemcpyAsync(host4, dev4, size, D2H, stream4) ;
+.. code-block:: cuda
 
-在cuda7之前，没有显式指定流，会隐式指定一个空流（默认流），它要同步设备上的所有操作。一个设备会产生一个空流。其它流的工作完成之后空流的工作才能开始，空流工作完成后其它流才能开始。cuda7版本增加了新的特性，可以选择每一个主机线程使用独立的空流，即一个线程一个空流，避免了原来空流的按序执行。
+    cudaStream_t streams[4];
+    for (int i = 0; i < 4; ++i) {
+        cudaStreamCreate(&streams[i]);
+    }
 
-启动每个线程一个空流的方法:
+    for (int i = 0; i < 4; ++i) {
+        size_t offset = static_cast<size_t>(i) * chunk;
+        cudaMemcpyAsync(d_in + offset, h_in + offset, chunk_bytes,
+                        cudaMemcpyHostToDevice, streams[i]);
+        scale_kernel<<<grid, block, 0, streams[i]>>>(d_in + offset,
+                                                     d_out + offset, chunk);
+        cudaMemcpyAsync(h_out + offset, d_out + offset, chunk_bytes,
+                        cudaMemcpyDeviceToHost, streams[i]);
+    }
 
-#. 方法1
+    // 等待所有 stream 完成后再读取主机结果
+    for (int i = 0; i < 4; ++i) {
+        cudaStreamSynchronize(streams[i]);
+        cudaStreamDestroy(streams[i]);
+    }
 
-    .. code-block:: bash
+完整可运行示例见 ``examples/04_streams_pipeline.cu``。
 
-        nvcc --default-stream per-thread
+在 CUDA 7 之前，没有显式指定流会隐式使用一个空流（默认流），它要同步设备上的所有操作。一个设备会产生一个空流：其它流的工作完成之后空流的工作才能开始，空流工作完成后其它流才能开始。CUDA 7 增加了特性，可以选择每个主机线程使用独立的空流，避免原来默认流的隐式同步：
 
-#. 方法2，在include CUDA头文件前加入以下内容
+#. 方法 1：编译选项
 
-    .. code-block:: c++
+   .. code-block:: bash
 
-        #define CUDA_API_PER_THREAD_DEFAULT_STREAM
+       nvcc --default-stream per-thread ...
 
-CUDA instrinsics
-````````````````````````````````````````````````
+#. 方法 2：在 include CUDA 头文件前定义宏
 
-可以方便地实现一些常用操作，如fp16和bf16类型的数学函数，SIMD函数调用等等
+   .. code-block:: c++
+
+       #define CUDA_API_PER_THREAD_DEFAULT_STREAM
+       #include <cuda_runtime.h>
+
+参考：
+
++ https://developer.nvidia.com/blog/gpu-pro-tip-cuda-7-streams-simplify-concurrency/
++ https://lulaoshi.info/gpu/python-cuda/streams.html
+
+CUDA intrinsics
+---------------
+
+CUDA intrinsics 可以方便地实现一些常用操作，如 fp16/bf16 类型的数学函数、SIMD 指令（如 ``__hadd2``、``__hfma2``）等。例如对 ``__half2`` 做逐元素加法：
+
+.. code-block:: cuda
+
+    #include <cuda_fp16.h>
+
+    __global__ void h2add(const __half2* a, const __half2* b, __half2* c, int n) {
+        int i = blockIdx.x * blockDim.x + threadIdx.x;
+        if (i < n) {
+            c[i] = __hadd2(a[i], b[i]);
+        }
+    }
+
+参考：
 
 + https://ion-thruster.medium.com/an-introduction-to-writing-fp16-code-for-nvidias-gpus-da8ac000c17f
 + https://docs.nvidia.com/cuda/cuda-math-api/index.html
 
-Tensor core相关接口
-````````````````````````````````````````````````
+Tensor Core
+------------
 
-tensor core对外的接口是wmma，文档：https://developer.nvidia.com/blog/programming-tensor-cores-cuda-9/
+Tensor Core 对外的 warp 级编程接口是 WMMA（Warp Matrix Multiply-Accumulate），文档见 https://developer.nvidia.com/blog/programming-tensor-cores-cuda-9/ 。WMMA 以 ``16×16×16`` 的分片（fragment）为单位执行矩阵乘累加，要求矩阵维度是 16 的倍数。
 
-例子：
+下面的 kernel 计算行主序的 ``C = A * B``，A 为 M×K 的 ``half``，B 为 K×N 的 ``half``，C 为 M×N 的 ``float``。完整示例（含 CPU 结果校验）见 ``examples/07_matmul_wmma.cu``：
 
-.. code-block:: CUDA
+.. code-block:: cuda
 
-    #include <iostream>
-    #include <vector>
-    #include <random>
-    #include <algorithm>
-
-    //cuda headers
-    #include <cuda_runtime.h>
     #include <cuda_fp16.h>
     #include <mma.h>
 
-    using namespace nvcuda;
+    namespace wmma = nvcuda::wmma;
 
-    const int WARP_SIZE=32;
-    const int M = 16;
-    const int N = 16;
-    const int K = 16;
+    constexpr int WM = 16;
+    constexpr int WN = 16;
+    constexpr int WK = 16;
 
-    __global__ void gemm_kernel(half *a, half *b, float *c, int m, int n, int k) {
-        // 声明片段
-        wmma::fragment<wmma::matrix_a, M, N, K, half, wmma::row_major> a_frag;
-        wmma::fragment<wmma::matrix_b, M, N, K, half, wmma::row_major> b_frag;
-        wmma::fragment<wmma::accumulator, M, N, K, float> c_frag;
-
-        // 初始化累加器片段为0
+    __global__ void wmma_matmul(const half* a, const half* b, float* c,
+                                int m, int n, int k) {
+        wmma::fragment<wmma::matrix_a, WM, WN, WK, half, wmma::row_major> a_frag;
+        wmma::fragment<wmma::matrix_b, WM, WN, WK, half, wmma::row_major> b_frag;
+        wmma::fragment<wmma::accumulator, WM, WN, WK, float> c_frag;
         wmma::fill_fragment(c_frag, 0.0f);
 
-        // 加载矩阵A和B的片段
-        wmma::load_matrix_sync(a_frag, a, K);
-        wmma::load_matrix_sync(b_frag, b, K);
-
-        // 执行矩阵乘法累加操作
-        wmma::mma_sync(c_frag, a_frag, b_frag, c_frag);
-
-        // 将结果存储到矩阵C
-        wmma::store_matrix_sync(c, c_frag, N, wmma::mem_row_major);
-    }
-
-    //初始化
-    void random_init_half(std::vector<half> &hv) {
-        std::mt19937 engine;
-        std::normal_distribution<float> dist;
-        std::vector<float> v(hv.size());
-        std::generate(v.begin(), v.end(), [&]() { return __float2half(dist(engine)); });
-        for(auto i=0;i<hv.size();i++) {
-            hv[i] = __float2half(v[i]);
+        int tile_row = blockIdx.y * WM;
+        int tile_col = blockIdx.x * WN;
+        for (int t = 0; t < k; t += WK) {
+            // ldm 是行主序矩阵的 leading dimension：A 为 K，B 为 N
+            wmma::load_matrix_sync(a_frag, a + tile_row * k + t, k);
+            wmma::load_matrix_sync(b_frag, b + t * n + tile_col, n);
+            wmma::mma_sync(c_frag, a_frag, b_frag, c_frag);
         }
+        wmma::store_matrix_sync(c + tile_row * n + tile_col, c_frag, n,
+                                wmma::mem_row_major);
     }
 
-    int main() {
-        // 分配主机内存
-        std::vector<half> h_a(M*K);
-        std::vector<half> h_b(K*N);
-        std::vector<float> h_c(M*N);
+    // 主机侧启动：每个 block 一个 warp，负责一个 16×16 的输出分块
+    dim3 grid(n / WN, m / WM);
+    wmma_matmul<<<grid, 32>>>(d_a, d_b, d_c, m, n, k);
+    cudaDeviceSynchronize();  // 同步完成后再把结果拷贝回主机
 
-        // 初始化矩阵A和B
-        random_init_half(h_a);
-        random_init_half(h_b);
+使用 WMMA 时需要注意：
 
-        // 分配设备内存
-        half *d_a, *d_b;
-        float *d_c;
-        cudaMalloc(&d_a, M * K * sizeof(half));
-        cudaMalloc(&d_b, K * N * sizeof(half));
-        cudaMalloc(&d_c, M * N * sizeof(float));
-
-        // 将数据从主机拷贝到设备
-        cudaMemcpyAsync(d_a, h_a.data(), h_a.size() * sizeof(half), cudaMemcpyHostToDevice);
-        cudaMemcpyAsync(d_b, h_b.data(), h_b.size() * sizeof(half), cudaMemcpyHostToDevice);
-
-        gemm_kernel<<<1, WARP_SIZE>>>(d_a, d_b, d_c, M, N, K);
-
-        // 将结果从设备拷贝回主机
-        cudaMemcpyAsync(h_c.data(), d_c, h_c.size() * sizeof(float), cudaMemcpyDeviceToHost);
-
-        // 打印结果
-        std::cout << "check Result matrix C:" << std::endl;
-        for (auto i = 0; i < M; i++) {
-            for (auto j = 0; j < N; j++) {
-                float sum = 0;
-                for (auto k = 0; k < K; k++) {
-                    sum += __half2float(h_a.at(i * K + k)) * __half2float(h_b.at(k*N + j));
-                }
-                const float eps=1e-4;
-                if(fabs(sum-h_c.at(i*N+j))>eps) {
-                    std::cout<<"C["<<i<<"]["<<j<<"]="<<h_c.at(i*N+j)<<std::endl;
-                    std::cout<<"Ref="<<sum<<std::endl;
-                    std::cout<<"error"<<std::endl;
-                    exit(EXIT_FAILURE);
-                }
-            }
-        }
-
-        // 释放内存
-        cudaFree(d_a);
-        cudaFree(d_b);
-        cudaFree(d_c);
-    }
++ ``load_matrix_sync`` 的最后一个参数是矩阵的 leading dimension，行主序下 A 是 K、B 是 N，传错会得到错误结果
++ 矩阵维度必须是 16 的倍数，且每个 warp 负责一个 16×16 的输出分块
++ kernel launch 是异步的，D2H 拷贝前要有正确的同步
++ WMMA 是较早期的 Tensor Core 接口；在新架构上还可以使用更底层的 ``mma`` PTX 指令（支持更大分块和混合精度），以及 TMA、WGMMA 等特性

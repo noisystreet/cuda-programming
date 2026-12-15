@@ -4,7 +4,18 @@
 简介
 --------
 
-CUDA的软件栈：https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html
+CUDA（Compute Unified Device Architecture）是 NVIDIA 的通用 GPU 并行计算平台和编程模型，可以使用 C/C++ 等语言编写在 NVIDIA GPU 上执行的 kernel。典型程序由主机（host）与设备（device）协作完成：主机负责控制流程和内存分配，把输入数据通过 ``cudaMemcpy`` 拷贝到 GPU，kernel 以 grid/block/thread 的层级并行执行，最后由主机取回计算结果。
+
+CUDA 软件栈从下到上大致为：
+
++ NVIDIA 驱动：包含内核态驱动和用户态 CUDA driver
++ CUDA Runtime / Driver API：应用程序调用的编程接口
++ CUDA Toolkit：``nvcc`` 编译器、性能分析工具、数学库等
++ 上层框架与加速库：PyTorch、cuBLAS、cuDNN、NCCL 等
+
+运行 CUDA 程序至少需要驱动和 runtime，开发 CUDA 程序则需要安装 Toolkit。各版本软件栈的对应关系可参考 https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html 。
+
+本手册面向实战，配套示例源码位于仓库根目录的 ``examples/`` 下，可先用 ``make -C examples run`` 验证环境。关于编译器和运行时内部机制可参考工作区中的 ``deep_dive_into_cuda``，关于 GPU 硬件架构可参考 ``gpu_internal``。
 
 CUDA开发环境配置
 --------------------
@@ -62,12 +73,12 @@ Linux下CUDA开发环境配置
 
 软件源中也包含了 ``cuDNN``，可以同时安装
 
-也可以下载独立安装包进行安装，以CUDA11.4为例：
+也可以下载独立安装包进行安装，以 CUDA 12.4 为例（其他版本替换版本号即可）：
 
 .. code-block:: bash
 
-    wget https://developer.download.nvidia.com/compute/cuda/11.4.0/local_installers/cuda_11.4.0_470.42.01_linux.run
-    sudo <CudaInstaller>.run 
+    wget https://developer.download.nvidia.com/compute/cuda/12.4.0/local_installers/cuda_12.4.0_550.54.15_linux.run
+    sudo sh cuda_12.4.0_550.54.15_linux.run
 
 **设置环境变量**
 
@@ -78,6 +89,8 @@ Linux下CUDA开发环境配置
     export CUDA_HOME=/usr/local/cuda
     export PATH=$CUDA_HOME/bin:$PATH
     export LD_LIBRARY_PATH=$CUDA_HOME/lib64:$CUDA_HOME/extras/CUPTI/lib64:$LD_LIBRARY_PATH
+
+上面的命令可以写入 ``~/.bashrc`` 或 ``/etc/profile.d/cuda.sh`` 以便每次登录自动生效。
 
 执行 ``nvcc --version`` 查看是否安装成功，典型输出如下：
 
@@ -126,7 +139,7 @@ CUDA IDE环境
 
 Linux下的CUDA IDE环境：
 
-#. eclipse+nvidia nsight插件，后者可从CUDA安装目录下找到。
+#. VS Code + Nsight Visual Studio Code Edition 插件
 #. CLion（推荐）
 
 CLion配置CUDA编译：
@@ -142,13 +155,13 @@ CLion配置CUDA编译：
 Windows下CUDA开发环境配置
 ````````````````````````````````````````````````
 
-Windows：使用Visual Studio和cuda10
+Windows：使用 Visual Studio 和 CUDA Toolkit（例如 VS 2022 + CUDA 12/13，具体版本组合需参考 Support Matrix）
 安装完成后，在系统的环境变量里可以看到，CUDA自动添加了以下环境变量：
 
 .. code-block:: powershell
 
     CUDA_PATH
-    CUDA_PATH_V10
+    CUDA_PATH_V12_4   # 末尾数字对应当前安装的CUDA版本
 
 并且已经将以下路径添加到了PATH：
 
@@ -157,12 +170,12 @@ Windows：使用Visual Studio和cuda10
     %CUDA_PATH%\bin
     %CUDA_PATH%\libnvvp
 
-进入 ``%CUDA_PATH%/extras/demo_suite`` 目录，在终端分别运行 ``deviceQuery.exe`` 和 ``bandwidthTest.exe`` ，若输出结果均为 PASS，表明CUDA已经安装成功。
+若安装目录下存在 ``%CUDA_PATH%\extras\demo_suite``，可在终端分别运行 ``deviceQuery.exe`` 和 ``bandwidthTest.exe`` ，若输出结果均为 PASS，表明CUDA已经安装成功；若没有该目录，可按 :doc:`basics` 编译 cuda-samples 中的对应示例。
 
 例子：
 
 在VS中新建一个CUDA项目，然后会自动产生一个 ``kernel.cu`` 文件，直接生成解决方案，然后运行，
-这是一个矢量加法的例子，在使用VS2010编译CUDA程序时，可能遇到如下所示的C4819警告：
+这是一个矢量加法的例子。使用较旧的 Visual Studio 或在中文代码页（936）下编译时，可能遇到如下所示的C4819警告：
 
 .. code-block:: bash
 
@@ -195,15 +208,16 @@ pip安装cuda-python相关包
 
 https://pypi.org/search/?q=nvidia
 
-以CUDA11为例，常用的包有：
+以 CUDA 12 为例，常用的包有（CUDA 13 对应 ``-cu13`` 后缀，也可以用 ``pip install cuda-python`` 安装官方 Python 绑定）：
 
 .. code-block:: bash
     :linenos:
 
-    nvidia-cublas-cu11
-    nvidia-cuda-nvrtc-cu11
-    nvidia-cuda-runtime-cu11
-    nvidia-cudnn-cu11
+    nvidia-cublas-cu12
+    nvidia-cuda-nvrtc-cu12
+    nvidia-cuda-runtime-cu12
+    nvidia-cudnn-cu12
+    nvidia-cuda-nvcc-cu12
 
 常用工具命令
 ````````````````````````````````````````````````
@@ -212,8 +226,10 @@ https://pypi.org/search/?q=nvidia
 
 #. nvcc
 #. cuda-gdb
-#. cuc++filt
+#. cu++filt
+#. cuobjdump
 #. nvdisasm
+#. compute-sanitizer
 
 性能分析：
 

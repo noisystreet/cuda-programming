@@ -17,7 +17,7 @@ grid、block和thread都是软件逻辑层面的概念。CUDA的设备在实际�
 
 基本上warp分组的动作是由SM自动进行的，会以连续的方式来做分组。比如说如果有一个block 里有128 个thread 的话，就会被分成四组warp，实际上，warp 也是CUDA 中每一个SM 执行的最小单位；
 kernel在调用时必须通过 ``<<<grid, block>>>`` 来指定kernel所使用的线程数及结构。
-可以使用nvprof分析CUDA程序中的函数的执行开销
+性能分析建议使用 ``nsys`` 做整体时间线分析、``ncu`` 做单个 kernel 的瓶颈分析（``nvprof`` 已废弃，用法见 :doc:`performance`）。
 
 + `CUDA 深入理解threadIdx <https://www.cnblogs.com/zzzsj/p/14866103.html>`_
 
@@ -60,7 +60,7 @@ CUDA源文件中可以同时包含host代码和device代码，nvcc首先将devic
     #include <cuda_runtime.h>
     #include <device_launch_parameters.h>
 
-注意：在编译CUDA程序时一定要根据 ``compute capability`` 设置匹配的编译选项，否则可能计算结果错误。
+注意：编译CUDA程序时要根据 ``compute capability`` 设置匹配的目标架构（如 RTX 4060 为 ``sm_89``）。架构不匹配时可能出现 ``no kernel image is available for execution on the device``，或者旧架构无法使用新架构专有指令。可以用 ``-arch=native`` 让 nvcc 自动检测本机架构。
 
 CUDA数据类型扩展
 ````````````````````````````````````````````````
@@ -156,6 +156,8 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
     __host__ __device__ cudaError_t cudaMalloc(void** devPtr, size_t size) 
     __host__            cudaError_t cudaMallocManaged(void** devPtr, size_t size, unsigned int  flags = cudaMemAttachGlobal) 
     __host__            cudaError_t cudaMallocPitch(void** devPtr, size_t* pitch, size_t width, size_t height) 
+    __host__            cudaError_t cudaMallocAsync(void** devPtr, size_t size, cudaStream_t stream)
+    __host__            cudaError_t cudaMallocHost(void** ptr, size_t size)
     __host__            cudaError_t cudaHostAlloc(void** pHost, size_t size, unsigned int  flags)
     //memcpy 
     __host__            cudaError_t cudaMemcpy(void* dst, const void* src, size_t count, cudaMemcpyKind kind) 
@@ -164,7 +166,10 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
     __host__            cudaError_t cudaMemcpyToSymbol(const void* symbol, const void* src, size_t count, size_t offset = 0, cudaMemcpyKind kind = cudaMemcpyHostToDevice) 
     //free
     __host__ __device__ cudaError_t cudaFree(void* devPtr) 
+    __host__            cudaError_t cudaFreeAsync(void* devPtr, cudaStream_t stream)
     __host__            cudaError_t cudaFreeHost(void* ptr)
+
+注意：``cudaMemcpyAsync`` 只有在主机端指针是 page-locked 内存（用 ``cudaMallocHost`` 或 ``cudaHostAlloc`` 分配）时才是真正异步的；要与 kernel 计算重叠，还需要使用非默认 stream。``cudaMemcpyDefault`` 则可以通过统一虚拟地址自动判断拷贝方向。
 
 事件（Event）管理API
 ````````````````````````````````````````````````
@@ -195,11 +200,37 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
 
 错误处理API
 ````````````````````````````````````````````````
+
 .. code-block:: c++
 
-    cudaError_t 枚举
-    cudaGetLastError()
-    cudaGetErrorString()
+    typedef enum cudaError cudaError_t; // cudaSuccess 表示成功
+    __host__ cudaError_t cudaGetLastError(void);
+    __host__ cudaError_t cudaPeekAtLastError(void);
+    __host__ const char* cudaGetErrorString(cudaError_t error);
+    __host__ const char* cudaGetErrorName(cudaError_t error);
+
+CUDA runtime API 通过返回值报告错误，但 kernel launch 是异步的，launch 语句本身返回 ``void``，需要用 ``cudaGetLastError()`` 检查启动错误；kernel 执行期间的错误要到后续同步（如 ``cudaDeviceSynchronize``）时才会返回。推荐用宏统一检查：
+
+.. code-block:: c++
+
+    #include <cstdio>
+    #include <cstdlib>
+    #include <cuda_runtime.h>
+
+    #define CUDA_CHECK(call)                                                    \
+        do {                                                                    \
+            cudaError_t err = (call);                                           \
+            if (err != cudaSuccess) {                                           \
+                std::fprintf(stderr, "CUDA error at %s:%d: %s\n", __FILE__,     \
+                             __LINE__, cudaGetErrorString(err));                \
+                std::exit(EXIT_FAILURE);                                        \
+            }                                                                   \
+        } while (0)
+
+    CUDA_CHECK(cudaMalloc(&d_a, bytes));
+    my_kernel<<<grid, block>>>(d_a, n);
+    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(cudaDeviceSynchronize());
 
 CUDA环境变量
 ````````````````````````````````````````````````
@@ -216,36 +247,47 @@ CUDA环境变量
 NVCC
 --------
 
-列出支持的代码生成选项
+列出支持的代码生成选项：
 
 .. code-block:: bash
 
     nvcc -arch-ls -code-ls
 
-典型输出如下：
+典型输出如下（不同 CUDA 版本支持列表不同）：
 
 .. code-block:: bash
 
-    arch=compute_50,code=sm_50
-    arch=compute_52,code=sm_52
-    arch=compute_53,code=sm_53
-    arch=compute_60,code=sm_60
-    arch=compute_61,code=sm_61
-    arch=compute_62,code=sm_62
-    arch=compute_70,code=sm_70
-    arch=compute_72,code=sm_72
     arch=compute_75,code=sm_75
     arch=compute_80,code=sm_80
     arch=compute_86,code=sm_86
-    arch=compute_87,code=sm_87
     arch=compute_89,code=sm_89
     arch=compute_90,code=sm_90
+    arch=compute_100,code=sm_100
+    arch=compute_120,code=sm_120
 
-生成PTX文件：
+常用编译选项：
 
 .. code-block:: bash
 
-    nvcc -ptx -arch=sm_86 main.cu -o main.ptx
+    nvcc -O2 -std=c++17 -arch=sm_89 main.cu -o main          # 指定目标架构
+    nvcc -O2 -arch=native main.cu -o main                     # 自动检测本机架构
+    nvcc -ptx -arch=sm_89 main.cu -o main.ptx                 # 只生成 PTX
+    nvcc -cubin -arch=sm_89 main.cu -o main.cubin             # 只生成 cubin
+    nvcc -keep -arch=sm_89 main.cu -o main                    # 保留中间产物
+    nvcc -lineinfo -arch=sm_89 main.cu -o main                # 带行号信息，便于 ncu/nsys 定位
+    nvcc -G -arch=sm_89 main.cu -o main                       # 生成 device 端调试代码（影响性能）
+    nvcc -Xcompiler -fPIC -shared -arch=sm_89 kernel.cu -o libkernel.so
+
+多架构发布可以用 ``-gencode`` 同时打包 PTX 和多个 cubin 到 fatbin：
+
+.. code-block:: bash
+
+    nvcc -gencode=arch=compute_89,code=sm_89 \
+         -gencode=arch=compute_90,code=sm_90 \
+         -gencode=arch=compute_89,code=compute_89 \
+         main.cu -o main
+
+在 CMake 中可通过 ``set(CMAKE_CUDA_ARCHITECTURES 89)`` 指定架构；查看生成的 SASS 可以使用 ``cuobjdump -sass main``。
 
 参考文档：
 

@@ -4,14 +4,23 @@
 入门例子
 ------------
 
-从 `cuda-samples <https://github.com/NVIDIA/cuda-samples>`_ 可以下载cuda的一些例子:
+本章所有示例都在仓库根目录的 ``examples/`` 下，可以直接编译运行：
+
+.. code-block:: bash
+
+    make -C examples        # 编译全部示例，产物在 examples/bin/ 下
+    make -C examples run    # 依次运行
+    ./examples/bin/01_hello # 查询设备信息并启动第一个 kernel
+
+从 `cuda-samples <https://github.com/NVIDIA/cuda-samples>`_ 可以下载更多官方例子:
 
 .. code-block:: bash
 
     git clone https://github.com/NVIDIA/cuda-samples.git
-    #切换成与当前CUDA环境一致的代码版本
-    version=v11.8
-    git checkout $version && git switch -c $version
+    cd cuda-samples
+    # 选择与当前CUDA环境一致的 tag（如 v12.6、v13.0）
+    version=v12.6
+    git checkout $version
     #安装依赖项
     sudo apt install libopenmpi-dev libglut-dev libegl-dev libfreeimage-dev -y
     #编译
@@ -22,7 +31,7 @@
 
 **查询设备信息** ``deviceQuery``
 
-进入 ``bin/x86_64/linux/release`` 目录，执行 ``deviceQuery`` 程序，运行之后，典型输出如下：
+进入 ``bin/x86_64/linux/release`` 目录，执行 ``deviceQuery`` 程序，运行之后，典型输出如下（以 GTX 1650 为例，仅作参考）：
   
 .. code-block:: bash
 
@@ -47,7 +56,7 @@
     deviceQuery, CUDA Driver = CUDART, CUDA Driver Version = 12.1, CUDA Runtime Version = 11.8, NumDevs = 1
     Result = PASS
 
-可以看出该GPU有14个SM，896个 ``CUDA core`` ，最后的 ``Result=PASS`` 表明运行没有问题。
+可以看出该GPU有14个SM，896个 ``CUDA core`` ，最后的 ``Result=PASS`` 表明运行没有问题。项目自带的 ``examples/01_hello.cu`` 用更紧凑的代码输出了同样的设备信息，运行效果见章节 :doc:`examples`。
 
 **带宽测试** ``bandwidthTest``
 
@@ -138,23 +147,31 @@ kernel函数 [#cuda_kernel]_
 
 CUDA对c++语言进行了拓展，使用kernel函数来定义在NVIDIA GPU上执行的代码。
 
-示例代码：
+示例代码（完整可运行版本见 ``examples/02_vector_add.cu``）：
 
 .. code-block:: cuda
 
     // Kernel definition
-    __global__ void VecAdd(float* A, float* B, float* C)
+    __global__ void vec_add(const float* a, const float* b, float* c, int n)
     {
-        int i = threadIdx.x;
-        C[i] = A[i] + B[i];
+        int i = blockIdx.x * blockDim.x + threadIdx.x;
+        if (i < n) {
+            c[i] = a[i] + b[i];
+        }
     }
 
     int main()
     {
-        ...
-        // Kernel invocation with N threads
-        VecAdd<<<1, N>>>(A, B, C);
-        ...
+        // ... 分配设备内存并拷贝输入数据 ...
+        const int block = 256;
+        const int grid = (n + block - 1) / block;
+        vec_add<<<grid, block>>>(d_a, d_b, d_c, n);
+        // ... 同步、拷贝结果回主机并释放内存 ...
     }
+
+两点需要特别注意：
+
++ 线程的全局索引是 ``blockIdx.x * blockDim.x + threadIdx.x``；只用一个 block 时最多只能启动 1024 个线程，因此实际程序要按数据规模计算 grid 大小
++ 元素总数通常不是 block 大小的整数倍，必须加 ``if (i < n)`` 边界检查，否则会越界访问
 
 .. [#cuda_kernel] https://docs.nvidia.com/cuda/cuda-c-programming-guide/#kernels

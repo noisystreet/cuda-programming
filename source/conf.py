@@ -1,4 +1,4 @@
-# Linux 实用手册 - Sphinx Configuration
+# CUDA 编程实战 - Sphinx Configuration
 
 project = 'CUDA 编程实战'
 author = '快乐的Shepherd'
