@@ -13,13 +13,60 @@ CUDA API可以分为 ``driver API`` 和 ``runtime API`` ，对应的函数分别
 + ``block`` grid由三维结构的block组成
 + ``thread`` 一个block由多个线程组成
 
-grid、block和thread都是软件逻辑层面的概念。CUDA的设备在实际执行过程中，会以block为单位。把一个个block分配给SM进行运算；而block中的thread又会以warp（线程束）为单位，对thread进行分组计算。目前CUDA的warp大小都是32，也就是说32个thread会被组成一个warp来一起执行。同一个warp中的thread执行的指令是相同的，只是处理的数据不同。
+grid、block和thread都是软件逻辑层面的概念。实际执行时 block 被分配给 SM，block 内的 thread 再以 warp（32 个线程）为单位调度。线程索引计算、warp 与 occupancy 的细节见 :doc:`basics`。
 
-基本上warp分组的动作是由SM自动进行的，会以连续的方式来做分组。比如说如果有一个block 里有128 个thread 的话，就会被分成四组warp，实际上，warp 也是CUDA 中每一个SM 执行的最小单位；
 kernel在调用时必须通过 ``<<<grid, block>>>`` 来指定kernel所使用的线程数及结构。
 性能分析建议使用 ``nsys`` 做整体时间线分析、``ncu`` 做单个 kernel 的瓶颈分析（``nvprof`` 已废弃，用法见 :doc:`performance`）。
 
 + `CUDA 深入理解threadIdx <https://www.cnblogs.com/zzzsj/p/14866103.html>`_
+
+runtime API 与 driver API 的取舍
+````````````````````````````````````````````````
+
+两者跑在同一套驱动栈上，runtime API 本质是对 driver API 的一层封装，并替你管理上下文和模块。差别集中在"需不需要运行时动态性"：
+
+.. list-table::
+   :header-rows: 1
+
+   * - 维度
+     - runtime API（ ``cuda*`` ）
+     - driver API（ ``cu*`` ）
+   * - 初始化
+     - 隐式，首次调用时自动初始化并创建主上下文
+     - 显式 ``cuInit`` ，上下文也要自己管理
+   * - kernel 启动
+     - ``<<<grid, block>>>`` ，参数编译期检查
+     - ``cuLaunchKernel`` ，参数打包成 ``void*`` 数组，运行时才校验
+   * - kernel 来源
+     - 编译期链接进可执行文件
+     - 运行时 ``cuModuleLoad`` 加载 PTX 或 cubin
+   * - 内存接口
+     - ``cudaMalloc`` / ``cudaMemcpy``
+     - ``cuMemAlloc`` / ``cuMemcpyHtoD``
+   * - 错误类型
+     - ``cudaError_t`` + ``cudaGetErrorString``
+     - ``CUresult`` + ``cuGetErrorString``
+
+绝大多数场景用 runtime API 就够了。只有需要**在运行时按需加载 kernel**（插件式架构、JIT 编译用户代码）、要和已有的 CUDA 上下文集成、或需要 runtime API 没有暴露的底层能力时，才值得动用 driver API。
+
+``examples/12_driver_api.cu`` 走了一遍完整流程：
+
+.. code-block:: cuda
+
+    cuInit(0);                              // 初始化驱动
+    cuDeviceGet(&dev, 0);
+    cuDevicePrimaryCtxRetain(&ctx, dev);    // 拿到主上下文
+    cuCtxSetCurrent(ctx);
+
+    cuModuleLoad(&mod, "kernel.cubin");     // 加载模块
+    cuModuleGetFunction(&fn, mod, "scale");
+
+    void* args[] = {&d_ptr, &n_arg, &scale_arg};   // 参数按签名顺序打包
+    cuLaunchKernel(fn, grid, 1, 1, block, 1, 1, 0, nullptr, args, nullptr);
+
+``cuLaunchKernel`` 的参数不做编译期检查，类型必须和 kernel 签名严格对应，传错通常表现为结果错误而不是报错。
+
+另一个实际会踩的坑：``cuModuleLoad`` 传入 PTX 时由驱动做 JIT，要求**驱动版本不低于编译该 PTX 的 toolkit**。版本落后时会报 ``the provided PTX was compiled with an unsupported toolchain`` ，此时改用 ``nvcc -cubin`` 生成的 cubin，或把 toolkit 与驱动对齐。
 
 CUDA程序和编译
 ````````````````````````````````````````````````
@@ -131,6 +178,27 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
     #endif /* __cplusplus */
     };
 
+访存与编译提示修饰符
+````````````````````````````````````````````````
+
+这些修饰符不改变语义，只是给编译器更多信息，但用对了对生成的代码影响很大：
+
++ ``__restrict__`` ：声明指针之间不重叠（类似 C 的 ``restrict``），编译器才敢合并访存、提前加载。把 kernel 参数写成 ``const float* __restrict__ in`` 是零成本的优化
++ ``__ldg`` ：强制走只读数据缓存，效果等同于对 ``const __restrict__`` 指针的自动优化，旧代码里常见
++ ``__launch_bounds__(maxThreadsPerBlock, minBlocksPerMultiprocessor)`` ：约束寄存器和 shared memory 用量，保证指定数量的 block 能同时驻留；``minBlocks`` 给得越大，编译器越倾向压缩寄存器
++ ``__align__(n)`` / ``alignas(n)`` ：指定对齐，``float4`` 、 ``double2`` 这类向量化访存很依赖它
++ ``__forceinline__`` ：强制内联，用于频繁调用的小 ``__device__`` 函数
+
+.. code-block:: cuda
+
+    __global__ void __launch_bounds__(256, 6)
+    saxpy(int n, float a, const float* __restrict__ x, float* __restrict__ y) {
+        int i = blockIdx.x * blockDim.x + threadIdx.x;
+        if (i < n) {
+            y[i] = a * x[i] + y[i];
+        }
+    }
+
 设备管理API
 ````````````````````````````````````````````````
 
@@ -170,6 +238,60 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
     __host__            cudaError_t cudaFreeHost(void* ptr)
 
 注意：``cudaMemcpyAsync`` 只有在主机端指针是 page-locked 内存（用 ``cudaMallocHost`` 或 ``cudaHostAlloc`` 分配）时才是真正异步的；要与 kernel 计算重叠，还需要使用非默认 stream。``cudaMemcpyDefault`` 则可以通过统一虚拟地址自动判断拷贝方向。
+
+**典型用法**
+
+一次完整的"分配 → 拷贝 → 计算 → 回收"：
+
+.. code-block:: cuda
+
+    float* d_a = nullptr;
+    const size_t bytes = static_cast<size_t>(n) * sizeof(float);
+    CUDA_CHECK(cudaMalloc(&d_a, bytes));                  // 申请设备内存
+    CUDA_CHECK(cudaMemcpy(d_a, h_a, bytes, cudaMemcpyHostToDevice));
+    kernel<<<grid, block>>>(d_a, n);
+    CUDA_CHECK(cudaGetLastError());                       // launch 是异步的，先查启动错误
+    CUDA_CHECK(cudaMemcpy(h_a, d_a, bytes, cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaFree(d_a));
+
+几种分配方式的区别：
+
+.. list-table::
+   :header-rows: 1
+
+   * - 接口
+     - 位置
+     - 特点
+     - 典型用途
+   * - ``cudaMalloc``
+     - 显存
+     - 常规设备内存
+     - 绝大多数场景
+   * - ``cudaMallocHost`` / ``cudaHostAlloc``
+     - 主机内存
+     - page-locked，不可换出；分配开销大
+     - 让 ``cudaMemcpyAsync`` 真正异步，才能和计算重叠
+   * - ``cudaMallocManaged``
+     - 统一内存
+     - 主机和设备共用同一指针，由驱动按需迁移
+     - 原型开发、数据规模不确定；可用 ``cudaMemPrefetchAsync`` 预取
+   * - ``cudaMallocAsync``
+     - 显存
+     - 基于内存池，分配/释放走 stream
+     - 频繁分配释放、多 stream 场景
+
+统一内存的典型用法：主机端初始化后 kernel 直接使用同一个指针，不需要显式拷贝。
+
+.. code-block:: cuda
+
+    float* data = nullptr;
+    CUDA_CHECK(cudaMallocManaged(&data, bytes));
+    // 主机端直接读写，kernel 也直接用同一个指针
+    kernel<<<grid, block>>>(data, n);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    CUDA_CHECK(cudaFree(data));   // cudaFree 会同步，确保没有未完成的访问
+
+代价是首次访问时可能触发页迁移，性能不如显式拷贝可控；对性能敏感的场景仍然优先 ``cudaMalloc`` + ``cudaMemcpy`` 。
 
 事件（Event）管理API
 ````````````````````````````````````````````````
@@ -232,6 +354,32 @@ CUDA runtime API 通过返回值报告错误，但 kernel launch 是异步的，
     CUDA_CHECK(cudaGetLastError());
     CUDA_CHECK(cudaDeviceSynchronize());
 
+**常见错误**
+
+.. list-table::
+   :header-rows: 1
+
+   * - 错误
+     - 常见原因
+   * - ``invalid configuration argument``
+     - block 线程数超过 1024、``blockDim`` 为 0、grid 维度过大、动态 shared memory 超过限额
+   * - ``invalid device function``
+     - 编译的架构与运行设备不匹配
+   * - ``no kernel image is available for execution on the device``
+     - fatbin 里没有匹配当前设备的 SASS 或 PTX
+   * - ``an illegal memory access was encountered``
+     - 越界访问、使用已释放的指针；往往到 kernel 之后的第一次同步才报出来
+   * - ``unspecified launch failure``
+     - kernel 内部崩溃（越界、除零、断言失败），错误被推迟到下一次同步
+   * - ``out of memory``
+     - 显存不足，注意泄漏和过大的中间缓冲
+
+**定位流程**
+
++ 先设环境变量 ``CUDA_LAUNCH_BLOCKING=1`` 让 kernel 同步执行，把异步错误定位到具体哪一次 launch
++ 再用 ``compute-sanitizer --tool memcheck ./app`` 查越界和非法访问，``--tool racecheck`` 查 shared memory 竞态，``--tool initcheck`` 查未初始化读取
++ 性能问题不要用 sanitizer（会拖慢几个数量级），直接上 ``ncu`` （见 :doc:`performance`）
+
 CUDA环境变量
 ````````````````````````````````````````````````
 
@@ -275,6 +423,9 @@ NVCC
     nvcc -cubin -arch=sm_89 main.cu -o main.cubin             # 只生成 cubin
     nvcc -keep -arch=sm_89 main.cu -o main                    # 保留中间产物
     nvcc -lineinfo -arch=sm_89 main.cu -o main                # 带行号信息，便于 ncu/nsys 定位
+    nvcc -Xptxas -v -arch=sm_89 main.cu -o main               # 打印寄存器与 shared memory 用量
+    nvcc --default-stream per-thread main.cu -o main          # 每个线程一个默认流，避免隐式同步
+    nvcc -rdc=true -arch=sm_89 main.cu -o main                # 可重定位设备代码，动态并行需要
     nvcc -G -arch=sm_89 main.cu -o main                       # 生成 device 端调试代码（影响性能）
     nvcc -Xcompiler -fPIC -shared -arch=sm_89 kernel.cu -o libkernel.so
 

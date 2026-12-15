@@ -3,16 +3,26 @@ NVCC ?= $(CUDA_HOME)/bin/nvcc
 ARCH ?= sm_89
 NVCCFLAGS ?= -O2 -std=c++17 -arch=$(ARCH)
 
-SRCS := $(wildcard *.cu)
+# driver_kernel.cu 只用来生成 kernel 模块，供 12_driver_api 加载，
+# 不单独链接成可执行文件
+SRCS := $(filter-out driver_kernel.cu,$(wildcard *.cu))
 BINS := $(patsubst %.cu,bin/%,$(SRCS))
+MODULE := bin/driver_kernel.cubin
+
+# 只有 driver API 示例需要显式链接 libcuda
+bin/12_driver_api: LDLIBS += -lcuda
 
 .PHONY: all run clean
 
-all: $(BINS)
+all: $(BINS) $(MODULE)
 
 bin/%: %.cu common.cuh
 	@mkdir -p bin
-	$(NVCC) $(NVCCFLAGS) -o $@ $<
+	$(NVCC) $(NVCCFLAGS) -o $@ $< $(LDLIBS)
+
+$(MODULE): driver_kernel.cu
+	@mkdir -p bin
+	$(NVCC) -cubin $(NVCCFLAGS) -o $@ $<
 
 run: all
 	@for b in $(BINS); do \
