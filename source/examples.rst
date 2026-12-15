@@ -28,7 +28,7 @@
     const int grid = (n + block - 1) / block;
     vec_add<<<grid, block>>>(d_a, d_b, d_c, n);
 
-主机侧调用顺序为：``cudaMalloc`` 分配设备内存 → ``cudaMemcpy`` 拷贝输入 → 启动 kernel → ``cudaDeviceSynchronize``（或隐式同步的 ``cudaMemcpy``）等待完成 → 拷贝结果回主机 → ``cudaFree`` 释放。
+主机侧调用顺序为：``cudaMalloc`` 分配设备内存 → ``cudaMemcpy`` 拷贝输入 → 启动 kernel → ``cudaDeviceSynchronize`` （或隐式同步的 ``cudaMemcpy`` ）等待完成 → 拷贝结果回主机 → ``cudaFree`` 释放。
 
 矩阵乘法
 ------------

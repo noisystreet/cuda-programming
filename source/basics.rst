@@ -32,7 +32,7 @@
 **查询设备信息** ``deviceQuery``
 
 进入 ``bin/x86_64/linux/release`` 目录，执行 ``deviceQuery`` 程序，运行之后，典型输出如下（以 GTX 1650 为例，仅作参考）：
-  
+
 .. code-block:: bash
 
     ./deviceQuery Starting...
@@ -72,18 +72,18 @@
 
     Host to Device Bandwidth, 1 Device(s)
     PINNED Memory Transfers
-        Transfer Size (Bytes)	Bandwidth(GB/s)
-        32000000			6.2
+        Transfer Size (Bytes)   Bandwidth(GB/s)
+        32000000                6.2
 
     Device to Host Bandwidth, 1 Device(s)
     PINNED Memory Transfers
-        Transfer Size (Bytes)	Bandwidth(GB/s)
-        32000000			6.5
+        Transfer Size (Bytes)   Bandwidth(GB/s)
+        32000000                6.5
 
     Device to Device Bandwidth, 1 Device(s)
     PINNED Memory Transfers
-        Transfer Size (Bytes)	Bandwidth(GB/s)
-        32000000			169.8
+        Transfer Size (Bytes)   Bandwidth(GB/s)
+        32000000                169.8
 
     Result = PASS
 

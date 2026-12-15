@@ -1,0 +1,15 @@
+---
+Language:        Cpp
+BasedOnStyle:    LLVM
+
+# 与仓库现有示例保持一致：4 空格、80 列、指针/引用靠左
+IndentWidth:     4
+TabWidth:        4
+UseTab:          Never
+ColumnLimit:     80
+
+PointerAlignment:    Left
+ReferenceAlignment:  Left
+
+SortIncludes:    true
+...

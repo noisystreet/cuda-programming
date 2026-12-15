@@ -117,7 +117,7 @@ Linux下CUDA开发环境配置
     | N/A   41C    P8              2W /   50W |       5MiB /   4096MiB |      0%      Default |
     |                                         |                        |                  N/A |
     +-----------------------------------------+------------------------+----------------------+
-                                                                                             
+
     +-----------------------------------------------------------------------------------------+
     | Processes:                                                                              |
     |  GPU   GI   CI        PID   Type   Process name                              GPU Memory |
@@ -199,8 +199,8 @@ cuDNN离线安装
     :linenos:
 
     tar -xvf cudnn-linux-x86_64-*.tar.xz
-    sudo cp cudnn-*-archive/include/cudnn*.h /usr/local/cuda/include 
-    sudo cp -P cudnn-*-archive/lib/libcudnn* /usr/local/cuda/lib64 
+    sudo cp cudnn-*-archive/include/cudnn*.h /usr/local/cuda/include
+    sudo cp -P cudnn-*-archive/lib/libcudnn* /usr/local/cuda/lib64
     sudo chmod a+r /usr/local/cuda/include/cudnn*.h /usr/local/cuda/lib64/libcudnn*
 
 pip安装cuda-python相关包

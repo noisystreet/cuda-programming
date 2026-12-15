@@ -1,3 +1,5 @@
 build/*
 examples/bin/
 __pycache__/
+.ruff_cache/
+.venv/

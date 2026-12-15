@@ -153,19 +153,19 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
     __host__            cudaError_t cudaMemset(void* devPtr, int  value, size_t count)
     __host__ __device__ cudaError_t cudaMemsetAsync(void* devPtr, int  value, size_t count, cudaStream_t stream = 0)
     //malloc
-    __host__ __device__ cudaError_t cudaMalloc(void** devPtr, size_t size) 
-    __host__            cudaError_t cudaMallocManaged(void** devPtr, size_t size, unsigned int  flags = cudaMemAttachGlobal) 
-    __host__            cudaError_t cudaMallocPitch(void** devPtr, size_t* pitch, size_t width, size_t height) 
+    __host__ __device__ cudaError_t cudaMalloc(void** devPtr, size_t size)
+    __host__            cudaError_t cudaMallocManaged(void** devPtr, size_t size, unsigned int  flags = cudaMemAttachGlobal)
+    __host__            cudaError_t cudaMallocPitch(void** devPtr, size_t* pitch, size_t width, size_t height)
     __host__            cudaError_t cudaMallocAsync(void** devPtr, size_t size, cudaStream_t stream)
     __host__            cudaError_t cudaMallocHost(void** ptr, size_t size)
     __host__            cudaError_t cudaHostAlloc(void** pHost, size_t size, unsigned int  flags)
-    //memcpy 
-    __host__            cudaError_t cudaMemcpy(void* dst, const void* src, size_t count, cudaMemcpyKind kind) 
-    __host__ __device__ cudaError_t cudaMemcpyAsync(void* dst, const void* src, size_t count, cudaMemcpyKind kind, cudaStream_t stream = 0) 
-    __host__            cudaError_t cudaMemPrefetchAsync(const void* devPtr, size_t count, int  dstDevice, cudaStream_t stream = 0) 
-    __host__            cudaError_t cudaMemcpyToSymbol(const void* symbol, const void* src, size_t count, size_t offset = 0, cudaMemcpyKind kind = cudaMemcpyHostToDevice) 
+    //memcpy
+    __host__            cudaError_t cudaMemcpy(void* dst, const void* src, size_t count, cudaMemcpyKind kind)
+    __host__ __device__ cudaError_t cudaMemcpyAsync(void* dst, const void* src, size_t count, cudaMemcpyKind kind, cudaStream_t stream = 0)
+    __host__            cudaError_t cudaMemPrefetchAsync(const void* devPtr, size_t count, int  dstDevice, cudaStream_t stream = 0)
+    __host__            cudaError_t cudaMemcpyToSymbol(const void* symbol, const void* src, size_t count, size_t offset = 0, cudaMemcpyKind kind = cudaMemcpyHostToDevice)
     //free
-    __host__ __device__ cudaError_t cudaFree(void* devPtr) 
+    __host__ __device__ cudaError_t cudaFree(void* devPtr)
     __host__            cudaError_t cudaFreeAsync(void* devPtr, cudaStream_t stream)
     __host__            cudaError_t cudaFreeHost(void* ptr)
 
@@ -175,7 +175,7 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
 ````````````````````````````````````````````````
 
 .. code-block:: c++
-    
+
     __host__            cudaError_t cudaEventCreate(cudaEvent_t* event)
     __host__ __device__ cudaError_t cudaEventCreateWithFlags(cudaEvent_t* event, unsigned int  flags)
     __host__ __device__ cudaError_t cudaEventDestroy(cudaEvent_t event)
@@ -183,20 +183,20 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
     __host__            cudaError_t cudaEventQuery(cudaEvent_t event)
     __host__ __device__ cudaError_t cudaEventRecord(cudaEvent_t event, cudaStream_t stream = 0)
     __host__            cudaError_t cudaEventRecordWithFlags(cudaEvent_t event, cudaStream_t stream = 0, unsigned int  flags = 0)
-    __host__            cudaError_t cudaEventSynchronize(cudaEvent_t event) 
+    __host__            cudaError_t cudaEventSynchronize(cudaEvent_t event)
 
 流（Stream）管理API
 ````````````````````````````````````````````````
 
 .. code-block:: c++
 
-    __host__            cudaError_t cudaStreamCreate(cudaStream_t* pStream) 
-    __host__ __device__ cudaError_t cudaStreamDestroy(cudaStream_t stream) 
-    __host__ __device__ cudaError_t cudaStreamCreateWithFlags(cudaStream_t* pStream, unsigned int  flags) 
-    __host__            cudaError_t cudaStreamGetId(cudaStream_t hStream, unsigned long long* streamId) 
-    __host__            cudaError_t cudaStreamQuery(cudaStream_t stream) 
-    __host__            cudaError_t cudaStreamSynchronize(cudaStream_t stream) 
-    __host__ __device__ cudaError_t cudaStreamWaitEvent(cudaStream_t stream, cudaEvent_t event, unsigned int  flags = 0) 
+    __host__            cudaError_t cudaStreamCreate(cudaStream_t* pStream)
+    __host__ __device__ cudaError_t cudaStreamDestroy(cudaStream_t stream)
+    __host__ __device__ cudaError_t cudaStreamCreateWithFlags(cudaStream_t* pStream, unsigned int  flags)
+    __host__            cudaError_t cudaStreamGetId(cudaStream_t hStream, unsigned long long* streamId)
+    __host__            cudaError_t cudaStreamQuery(cudaStream_t stream)
+    __host__            cudaError_t cudaStreamSynchronize(cudaStream_t stream)
+    __host__ __device__ cudaError_t cudaStreamWaitEvent(cudaStream_t stream, cudaEvent_t event, unsigned int  flags = 0)
 
 错误处理API
 ````````````````````````````````````````````````

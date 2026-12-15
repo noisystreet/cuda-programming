@@ -83,10 +83,10 @@ int main() {
     const size_t out_count = static_cast<size_t>(cols) * rows;
     std::vector<float> h_naive(out_count);
     std::vector<float> h_tiled(out_count);
-    CUDA_CHECK(cudaMemcpy(h_naive.data(), d_naive, out_bytes,
-                          cudaMemcpyDeviceToHost));
-    CUDA_CHECK(cudaMemcpy(h_tiled.data(), d_tiled, out_bytes,
-                          cudaMemcpyDeviceToHost));
+    CUDA_CHECK(
+        cudaMemcpy(h_naive.data(), d_naive, out_bytes, cudaMemcpyDeviceToHost));
+    CUDA_CHECK(
+        cudaMemcpy(h_tiled.data(), d_tiled, out_bytes, cudaMemcpyDeviceToHost));
 
     bool ok = true;
     for (int r = 0; r < rows && ok; ++r) {

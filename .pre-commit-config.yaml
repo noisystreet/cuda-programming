@@ -1,0 +1,36 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-added-large-files
+      - id: detect-private-key
+      - id: mixed-line-ending
+        args: [--fix=lf]
+
+  - repo: https://github.com/pre-commit/mirrors-clang-format
+    rev: v19.1.7
+    hooks:
+      - id: clang-format
+        types_or: [c, c++, cuda]
+
+  - repo: https://github.com/sphinx-contrib/sphinx-lint
+    rev: v1.1.0
+    hooks:
+      - id: sphinx-lint
+
+  - repo: https://github.com/codespell-project/codespell
+    rev: v2.4.3
+    hooks:
+      - id: codespell
+        args: [--ignore-words-list=coo]
+
+  - repo: local
+    hooks:
+      - id: project-check
+        name: project check
+        entry: make lint
+        language: system
+        pass_filenames: false

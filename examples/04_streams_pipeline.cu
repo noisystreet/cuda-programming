@@ -42,9 +42,8 @@ int main() {
         size_t offset = static_cast<size_t>(s) * chunk;
         CUDA_CHECK(cudaMemcpyAsync(d_in + offset, h_in + offset, chunk_bytes,
                                    cudaMemcpyHostToDevice, streams[s]));
-        scale_kernel<<<grid, block, 0, streams[s]>>>(d_in + offset,
-                                                     d_out + offset, chunk,
-                                                     scale);
+        scale_kernel<<<grid, block, 0, streams[s]>>>(
+            d_in + offset, d_out + offset, chunk, scale);
         CUDA_CHECK_LAST();
         CUDA_CHECK(cudaMemcpyAsync(h_out + offset, d_out + offset, chunk_bytes,
                                    cudaMemcpyDeviceToHost, streams[s]));

@@ -76,8 +76,7 @@ int main() {
                        __half2float(h_b[static_cast<size_t>(t) * n + j]);
             }
             max_diff = std::fmax(
-                max_diff,
-                std::fabs(h_c[static_cast<size_t>(i) * n + j] - ref));
+                max_diff, std::fabs(h_c[static_cast<size_t>(i) * n + j] - ref));
         }
     }
     bool ok = max_diff < 1e-2f;
