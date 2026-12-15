@@ -70,6 +70,166 @@
 
 注意每次迭代末尾的 ``__syncthreads()`` 不能省略，否则下一轮加载会覆盖其他线程尚未读完的 shared memory 数据。在 RTX 4060 上以 512×512×512 测试，该实现相对朴素实现约有明显加速；Tensor Core 实现见后文。
 
+归约
+------------
+
+归约（reduction）把一组数据汇总成一个值，求和、求最值、求均方根都属于这一类。它是并行程序的第二个通用模式（第一个是矩阵式的逐元素并行），难点在于**跨线程合并结果**。
+
+``examples/09_reduction.cu`` 用同一份 16M 元素的输入实现了三种写法：
+
+**1. shared memory 树形归约**
+
+每个 block 先把数据读进 shared memory，再按一半的步长两两相加，每轮之间 ``__syncthreads()``：
+
+.. code-block:: cuda
+
+    __shared__ float sdata[kBlock];
+    sdata[tid] = (idx < n) ? in[idx] : 0.0f;
+    __syncthreads();
+
+    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {
+        if (tid < stride) {
+            sdata[tid] += sdata[tid + stride];
+        }
+        __syncthreads();
+    }
+
+把步长从 ``blockDim.x / 2`` 开始递减，而不是从 1 开始递增，是为了让活跃线程在头几轮就集中在同一批 warp 上，减少空转的 warp 数。
+
+**2. warp shuffle 归约**
+
+一个 block 有 8 个 warp，前 5 轮归约完全可以留在寄存器里做，用 ``__shfl_down_sync`` 直接把相邻 lane 的值取过来：
+
+.. code-block:: cuda
+
+    float v = (idx < n) ? in[idx] : 0.0f;
+    for (int offset = 16; offset > 0; offset >>= 1) {
+        v += __shfl_down_sync(0xffffffffu, v, offset);
+    }
+    if ((tid & 31) == 0) {
+        warp_sums[tid >> 5] = v;   // 每个 warp 只剩 lane 0 有值
+    }
+    __syncthreads();
+    // 再让第一个 warp 把 8 个部分和归约一次
+
+这种做法省掉了 shared memory 往返和 5 次 ``__syncthreads()``，是现在的主流写法。
+
+**3. 原子累加**
+
+最简单粗暴：每个线程直接 ``atomicAdd(out, in[idx])``。所有线程争抢同一个地址，完全串行。
+
+在 RTX 4060 Laptop 上的实测（16M 元素，绝对值随 GPU 状态浮动，比值更稳定）：
+
+.. list-table::
+   :header-rows: 1
+
+   * - 写法
+     - 耗时
+     - 相对误差
+     - 说明
+   * - shared 树形
+     - 0.70 ms
+     - 3.6e-08
+     - 基线
+   * - warp shuffle
+     - 0.41 ms
+     - 3.6e-08
+     - 比树形快约 1.7x
+   * - 原子累加
+     - 26.0 ms
+     - 1.7e-02
+     - 比 shuffle 慢约 63x
+
+原子版本的 1.7% 误差不是 bug，而是浮点累加顺序不确定导致的精度损失——这和性能无关，但意味着**原子累加不能用于要求确定性的场景**。此外，block 级归约只产出每个 block 的部分和，还需要第二个 kernel（或主机侧）把部分和再合并一次；示例中的 ``final_reduce`` 就是这一步。
+
+原子操作
+------------
+
+原子操作保证对同一地址的读-改-写在所有线程之间不可分割。CUDA 提供 ``atomicAdd`` 、 ``atomicSub`` 、 ``atomicExch`` 、 ``atomicMin`` 、 ``atomicMax`` 、 ``atomicCAS`` 等，整型和 ``float`` 都支持，返回值是操作前的旧值。
+
+``atomicCAS`` 是实现自定义原子的基础，例如用位运算实现没有现成接口的原子操作：
+
+.. code-block:: cuda
+
+    // 等价于 atomicAdd，演示 CAS 循环的写法
+    __device__ int atomic_add_cas(int* addr, int val) {
+        int old = *addr;
+        int assumed = 0;
+        do {
+            assumed = old;
+            old = atomicCAS(addr, assumed, assumed + val);
+        } while (assumed != old);
+        return old;
+    }
+
+原子操作真正的性能陷阱是**热点地址**。``examples/10_atomics.cu`` 统计 16M 个元素落入 256 个 bin 的直方图，对比两种做法：
+
++ 全局直方图：每个线程直接 ``atomicAdd(&hist[bin], 1)``
++ shared 私有直方图：每 block 先在 shared memory 里累计，最后只对全局做 256 次原子加
+
+.. code-block:: cuda
+
+    __shared__ int local[kBins];
+    // ... 初始化为 0 并 __syncthreads() ...
+    atomicAdd(&local[in[idx] % kBins], 1);   // 冲突被限制在 block 内
+    __syncthreads();
+    for (int i = threadIdx.x; i < kBins; i += blockDim.x) {
+        if (local[i] != 0) {
+            atomicAdd(&hist[i], local[i]);   // 每个 block 只提交一次
+        }
+    }
+
+实测结果（两种写法结果一致，比值稳定在 6 倍左右）：
+
+.. list-table::
+   :header-rows: 1
+
+   * - 写法
+     - 耗时
+     - 加速比
+   * - 全局原子
+     - 4.1 ms
+     - 1.00x
+   * - shared 私有直方图
+     - 0.6 ~ 0.7 ms
+     - 约 5.9x
+
+减少原子竞争的思路可以归纳为三条：把累加搬到片上（shared memory）、按地址分片让不同 warp 负责不同区间、减少参与累加的线程数（先做 warp 内归约再原子加一次）。
+
+shared memory 与 bank conflict
+------------------------------------
+
+shared memory 被切成 32 个 bank（与 warp 大小一致），每个 bank 宽 4 字节，地址按 ``地址 / 4 % 32`` 映射到 bank。一个 warp 的 32 个 lane 如果访问落在**同一个 bank 的不同地址**上，硬件只能串行处理，称为 bank conflict；如果落在同一地址，则走广播，不算冲突。
+
+最典型的冲突场景是按列访问二维数组。假定 shared memory 里有一块 ``[32][32]`` 的 tile，``STRIDE`` 是每行元素个数：
+
+.. code-block:: cuda
+
+    extern __shared__ float tile[];   // 大小在 launch 时给出
+    // 每个 lane 读不同行的同一列，地址间隔正好是 STRIDE
+    acc += tile[lane * STRIDE + col];
+
+``STRIDE = 32`` 时 32 个 lane 的地址都是 ``lane * 32 + col``，除以 4 取模 32 后全部落在同一个 bank，形成 32 路冲突；把行宽补一列变成 ``STRIDE = 33``，bank 索引随行号轮转，冲突消失。
+
+``examples/11_bank_conflict.cu`` 用同一个 kernel 模板只改动态 shared memory 的字节数，实测（单个 warp，4 个独立累加器）：
+
+.. list-table::
+   :header-rows: 1
+
+   * - 行宽
+     - 耗时
+     - 说明
+   * - ``STRIDE = 32``
+     - 5 ~ 6 ms
+     - 32 路冲突
+   * - ``STRIDE = 33``
+     - 约 0.5 ms
+     - 无冲突，快约 10 倍
+
+理论上限是 32 倍，实测稳定在 10 倍左右，差距来自指令发射和其他访存的掩盖。这个例子同时演示了动态 shared memory 的用法：内核里声明 ``extern __shared__ float tile[];`` ，启动时在第三个参数写字节数 ``kernel<<<grid, block, bytes>>>(...)``。动态分配的 shared memory 不占静态配额，但默认单个 block 上限是 48 KB，要用更多需要 ``cudaFuncSetAttribute`` 申请 opt-in（见 :doc:`performance`）。
+
+前文的矩阵转置示例（``examples/05_transpose.cu``）用的就是同样的 padding 技巧：``tile[TILE][TILE + 1]``。
+
 event
 ------------
 
