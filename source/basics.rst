@@ -109,7 +109,7 @@ SM（Streaming Multiprocessor，流多处理器）是 GPU 上独立的调度与�
 
 本机的 RTX 4060 Laptop 有 24 个 SM，所以 FP32 core 总数是 24 × 128 = 3072，这正是 ``deviceQuery`` 里 CUDA Cores 一栏的数字来源。
 
-需要注意 CUDA core 和 Tensor core 的分工完全不同：前者做标量加减乘除，后者以矩阵分片为单位做乘累加。同一份代码用不用 Tensor Core，算力相差可以到一到两个数量级，因此矩阵类计算要优先考虑走 Tensor Core（见 :doc:`examples` 中的 WMMA 一节）。
+需要注意 CUDA core 和 Tensor core 的分工完全不同：前者做标量加减乘除，后者以矩阵分片为单位做乘累加。同一份代码用不用 Tensor Core，算力相差可以到一到两个数量级，因此矩阵类计算要优先考虑走 Tensor Core（见 :doc:`advanced` 中的 WMMA 一节）。
 
 这些参数都可以在运行时查询，不必死记：
 
@@ -391,7 +391,7 @@ grid-stride loop 与线程粗化
 
 + grid 尺寸由硬件并行度而不是数据规模决定，一次 launch 可以处理任意大小的输入
 + 索引计算、边界判断这些固定开销被摊薄到多次迭代上（带宽受限的 kernel 里这点提升通常测不出来，但计算密集时有用）
-+ 天然适配"grid 尺寸不能超过同时驻留 block 数"的场景，例如下一章的 cooperative launch
++ 天然适配"grid 尺寸不能超过同时驻留 block 数"的场景，例如 :doc:`memory_model` 里的 cooperative launch
 
 grid 该开多大？按"能同时驻留多少就开多少"，让运行时帮你算：
 

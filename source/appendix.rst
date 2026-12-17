@@ -1,0 +1,146 @@
+附录
+====================
+
+本附录收录常用库速查与外部参考资料，供查阅使用，不属于正文必读内容。
+
+常用库速查
+----------------------------------------
+
+cuDNN
+````````````````````````````````````````````````````````````````
+
+基本概念：
+
++ ``cudnn handle``：create/destroy，通常每个线程一个
++ ``tensor descriptor``：描述张量的维度、步长和数据类型，支持 3D、4D、5D、XYWZ 等
++ ``convolution/matmul descriptor``：描述算子参数
++ ``engine`` 与 ``execution plan``：后端为具体算子选择的执行实现
+
+3D tensor 的 layout 为 BMN，B 为 batch size，b=1 时即 GEMM 操作。
+
+4D tensor 的常用 layout 有 NCHW、NHWC、CHWN。
+
+5D tensor 的常用 layout 有 NCDHW、NDHWC、CDHWN。
+
+卷积：cuDNN 支持 NCHW、NHWC、NC/32HW32 等 layout。
+
+matmul：使用 3 维 tensor（BMN），常见 layout 有：
+
++ Packed Row-major：dim ``[B,M,N]``，stride ``[MN, N, 1]``
++ Packed Column-major：dim ``[B,M,N]``，stride ``[MN, 1, M]``
+
+Tensor Core 算子：卷积、RNN、Multi-Head Attention。
+
+使用 Tensor Core 的一些注意点：
+
++ 避免大 padding 和大 filter 的组合，确保卷积操作符合 Tensor Core 的要求
++ 尽量把输入和 filter 转换为 NHWC，并把 channel 和 batch 补齐到 8 的倍数
++ 用户提供的 tensor、workspace 和 reserve space 需要按 128-bit 边界对齐，1024-bit 对齐可能获得更好的性能
+
+精度：
+
+FP16 数据下，Tensor Core 以 FP16 作为输入和输出，可以用 FP16 或 FP32 累加。如果最终需要 FP16 输出，会先以更高精度累加再转换，以减少精度损失。
+
+Graph API：
+
+cuDNN 的 Graph API 分为 frontend 和 backend：
+
+#. `cuDNN frontend <https://github.com/NVIDIA/cudnn-frontend>`_：偏 C++ 的高层封装，推荐新代码使用
+#. `cuDNN backend <https://docs.nvidia.com/deeplearning/cudnn/api/index.html#cudnn-backend-api>`_：底层 C API
+#. `New features and application from cuDNN V8 <https://medium.com/@billchenxi/cudnn-v8-2020-4-8-gtc-5a86365d33c3>`_
+
+重要概念：
+
++ ``operation`` 和 ``operation graph``
++ ``engine`` 和 ``engine config``
++ ``Heuristics`` 启发式搜索：给出针对给定 operation graph 的 engine config 列表，并按预期性能从高到低排序
+
+cuDNN 文档：
+
++ https://docs.nvidia.com/deeplearning/cudnn/developer-guide/index.html
++ https://medium.com/@rohitdwivedula/minimal-cudnn-c-hello-world-example
++ https://github.com/tbennun/cudnn-training
++ https://pypi.org/project/cudnn-python-wrappers/
++ https://developer.nvidia.com/blog/cuda-graphs/
++ https://nvidia.github.io/cudnn-frontend/
+
+cuBLAS
+````````````````````````````````````````````````````````````````
+
+文档：https://docs.nvidia.com/cuda/cublas
+
+常用接口 ``cublasSgemm``：
+
+.. code-block:: cuda
+
+    cublasStatus_t cublasSgemm(cublasHandle_t handle,
+                            cublasOperation_t transa, cublasOperation_t transb,
+                            int m, int n, int k,
+                            const float *alpha,
+                            const float *A, int lda,
+                            const float *B, int ldb,
+                            const float *beta,
+                            float *C, int ldc)
+
+调用顺序一般为：``cublasCreate(&handle)`` → 准备设备端矩阵和标量参数 → 调用 ``cublasSgemm`` 等接口（配合 CUDA event 计时）→ ``cublasDestroy(handle)``。
+
+注意：cuBLAS 中存储矩阵时用的是列主序（Column-major）格式。如果从 C++ 调用此接口时存储矩阵的数组是行主序，那么按常规 m、n、k 传入参数时，计算出来的是 C 的转置。行主序矩阵乘 ``C(m×n) = A(m×k) * B(k×n)`` 通常通过交换 A、B 并交换 m、n 来调用：
+
+.. code-block:: cuda
+
+    cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_N,
+                n, m, k,              // m、n 互换
+                &alpha,
+                d_B, n,               // A、B 互换，leading dimension 分别为 n、k
+                d_A, k,
+                &beta,
+                d_C, n);
+
+cuSparse
+````````````````````````````````````````````````````````````````
+
+cuSPARSE 是稀疏矩阵线性代数库，支持 COO、CSR、CSC、BSR 等稀疏存储格式，提供 SpMV、SpMM、SpGEMM、稀疏三角求解等操作。典型流程：``cusparseCreate`` 创建 handle → 创建稀疏矩阵描述符并设置格式、维度和指针 → 准备索引和值数组 → 调用具体算子 → 释放资源。
+
+文档：https://docs.nvidia.com/cuda/cusparse/
+
+Thrust
+````````````````````````````````````````````````````````````````
+
+Thrust 是一个基于 CUDA 的类似 C++ STL 的库，封装了各种常用的容器和算法，可以用接近 STL 的写法快速编写并行程序。
+
++ https://github.com/NVIDIA/thrust
++ https://thrust.github.io/
++ https://www.shuzhiduo.com/A/kmzLNoBY5G/
++ https://blog.csdn.net/Megvii_tech/article/details/122053556
+
+参考资料
+----------------------------------------
+
++ `CUDA FAQ <https://developer.nvidia.com/cuda-faq>`_
++ `CUDA Toolkit Documentation <https://docs.nvidia.com/cuda/>`_
++ `CUDA python <https://nvidia.github.io/cuda-python/index.html>`_
++ `NVIDIA Deep Learning Performance <https://docs.nvidia.com/deeplearning/performance/>`_
++ `CUDA Education & Training <https://developer.nvidia.com/cuda-education-training>`_
++ `NVIDIA CUDA-X Libraries <https://developer.nvidia.com/gpu-accelerated-libraries>`_
++ `Compiling CUDA with clang <https://llvm.org/docs/CompileCudaWithLLVM.html>`_
++ `NVIDIA Ampere Architecture In-Depth <https://developer.nvidia.com/zh-cn/blog/nvidia-ampere-architecture-in-depth/>`_
++ `GPU 兼容性的那些事 <http://wsfdl.com/kubernetes/2019/05/08/versions_in_gpu.html>`_
++ `CUDATutorial <https://cuda-tutorial.github.io/index.html>`_
++ `Matching CUDA arch and CUDA gencode for various NVIDIA architectures <https://arnon.dk/matching-sm-architectures-arch-and-gencode-for-various-nvidia-cards/>`_
++ https://carpentries-incubator.github.io/lesson-gpu-programming/
++ `CUDA — Memory Model <https://medium.com/analytics-vidhya/cuda-memory-model-823f02cef0bf>`_
++ `GPU Programming <http://courses.cms.caltech.edu/cs179/>`_
++ `An Efficient Matrix Transpose in CUDA C/C++ <https://developer.nvidia.com/blog/efficient-matrix-transpose-cuda-cc>`_
+
+硬件规格说明
+````````````````````````````````````````````````
+#. `H100 <https://resources.nvidia.com/en-us-tensor-core/nvidia-tensor-core-gpu-datasheet>`_
+#. `A100 <https://www.nvidia.com/content/dam/en-zz/Solutions/Data-Center/a100/pdf/nvidia-a100-datasheet-us-nvidia-1758950-r4-web.pdf>`_
+#. `RTX A4000 <https://www.nvidia.com/content/dam/en-zz/Solutions/gtcs21/rtx-a4000/nvidia-rtx-a4000-datasheet.pdf>`_
+#. `RTX 3090 <https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3090-3090ti/>`_
+
+其他
+````````````````````````````````````````````````
+
+#. `Enabling GPUs in the Container Runtime Ecosystem <https://developer.nvidia.com/blog/gpu-containers-runtime/>`_
+#. `Rocm <https://sep5.readthedocs.io/en/latest/index.html>`_

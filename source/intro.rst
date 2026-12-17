@@ -15,7 +15,7 @@ CUDA 软件栈从下到上大致为：
 
 运行 CUDA 程序至少需要驱动和 runtime，开发 CUDA 程序则需要安装 Toolkit。各版本软件栈的对应关系可参考 https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html 。
 
-本手册面向实战，配套示例源码位于仓库根目录的 ``examples/`` 下，可先用 ``make -C examples run`` 验证环境。关于编译器和运行时内部机制可参考工作区中的 ``deep_dive_into_cuda``，关于 GPU 硬件架构可参考 ``gpu_internal``。
+本手册面向实战，配套示例源码位于仓库根目录的 ``examples/`` 下，可先用 ``make -C examples run`` 验证环境。关于编译器和运行时内部机制可参考工作区中的 ``deep_dive_into_cuda``，关于 GPU 硬件架构可参考 ``gpu_internal``。GPU 的硬件结构见 :doc:`basics`，编译选项与 ``nvcc`` 用法见 :doc:`api`。
 
 CUDA开发环境配置
 --------------------

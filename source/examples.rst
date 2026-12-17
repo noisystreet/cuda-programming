@@ -105,7 +105,7 @@
         }
     }
 
-注意每次迭代末尾的 ``__syncthreads()`` 不能省略，否则下一轮加载会覆盖其他线程尚未读完的 shared memory 数据。在 RTX 4060 上以 512×512×512 测试，该实现相对朴素实现约有明显加速；Tensor Core 实现见后文。
+注意每次迭代末尾的 ``__syncthreads()`` 不能省略，否则下一轮加载会覆盖其他线程尚未读完的 shared memory 数据。在 RTX 4060 上以 512×512×512 测试，该实现相对朴素实现约有明显加速；Tensor Core 实现见 :doc:`advanced`。
 
 归约
 ------------
@@ -346,40 +346,6 @@ warp 级原语
 
 原语清单、内存序以及 mask 的完整规则见 :doc:`memory_model`。
 
-shared memory 与 bank conflict
-------------------------------------
-
-shared memory 被切成 32 个 bank（与 warp 大小一致），每个 bank 宽 4 字节，地址按 ``地址 / 4 % 32`` 映射到 bank。一个 warp 的 32 个 lane 如果访问落在 **同一个 bank 的不同地址** 上，硬件只能串行处理，称为 bank conflict；如果落在同一地址，则走广播，不算冲突。
-
-最典型的冲突场景是按列访问二维数组。假定 shared memory 里有一块 ``[32][32]`` 的 tile，``STRIDE`` 是每行元素个数：
-
-.. code-block:: cuda
-
-    extern __shared__ float tile[];   // 大小在 launch 时给出
-    // 每个 lane 读不同行的同一列，地址间隔正好是 STRIDE
-    acc += tile[lane * STRIDE + col];
-
-``STRIDE = 32`` 时 32 个 lane 的地址都是 ``lane * 32 + col``，除以 4 取模 32 后全部落在同一个 bank，形成 32 路冲突；把行宽补一列变成 ``STRIDE = 33``，bank 索引随行号轮转，冲突消失。
-
-``examples/11_bank_conflict.cu`` 用同一个 kernel 模板只改动态 shared memory 的字节数，实测（单个 warp，4 个独立累加器）：
-
-.. list-table::
-   :header-rows: 1
-
-   * - 行宽
-     - 耗时
-     - 说明
-   * - ``STRIDE = 32``
-     - 5 ~ 6 ms
-     - 32 路冲突
-   * - ``STRIDE = 33``
-     - 约 0.5 ms
-     - 无冲突，快约 10 倍
-
-理论上限是 32 倍，实测稳定在 10 倍左右，差距来自指令发射和其他访存的掩盖。这个例子同时演示了动态 shared memory 的用法：内核里声明 ``extern __shared__ float tile[];`` ，启动时在第三个参数写字节数 ``kernel<<<grid, block, bytes>>>(...)``。动态分配的 shared memory 不占静态配额，但默认单个 block 上限是 48 KB，要用更多需要 ``cudaFuncSetAttribute`` 申请 opt-in（见 :doc:`performance`）。
-
-前文的矩阵转置示例（``examples/05_transpose.cu``）用的就是同样的 padding 技巧：``tile[TILE][TILE + 1]``。
-
 event
 ------------
 
@@ -497,52 +463,3 @@ CUDA intrinsics 可以方便地实现一些常用操作，如 fp16/bf16 类型�
 
 + https://ion-thruster.medium.com/an-introduction-to-writing-fp16-code-for-nvidias-gpus-da8ac000c17f
 + https://docs.nvidia.com/cuda/cuda-math-api/index.html
-
-Tensor Core
-------------
-
-Tensor Core 对外的 warp 级编程接口是 WMMA（Warp Matrix Multiply-Accumulate），文档见 https://developer.nvidia.com/blog/programming-tensor-cores-cuda-9/ 。WMMA 以 ``16×16×16`` 的分片（fragment）为单位执行矩阵乘累加，要求矩阵维度是 16 的倍数。
-
-下面的 kernel 计算行主序的 ``C = A * B``，A 为 M×K 的 ``half``，B 为 K×N 的 ``half``，C 为 M×N 的 ``float``。完整示例（含 CPU 结果校验）见 ``examples/07_matmul_wmma.cu``：
-
-.. code-block:: cuda
-
-    #include <cuda_fp16.h>
-    #include <mma.h>
-
-    namespace wmma = nvcuda::wmma;
-
-    constexpr int WM = 16;
-    constexpr int WN = 16;
-    constexpr int WK = 16;
-
-    __global__ void wmma_matmul(const half* a, const half* b, float* c,
-                                int m, int n, int k) {
-        wmma::fragment<wmma::matrix_a, WM, WN, WK, half, wmma::row_major> a_frag;
-        wmma::fragment<wmma::matrix_b, WM, WN, WK, half, wmma::row_major> b_frag;
-        wmma::fragment<wmma::accumulator, WM, WN, WK, float> c_frag;
-        wmma::fill_fragment(c_frag, 0.0f);
-
-        int tile_row = blockIdx.y * WM;
-        int tile_col = blockIdx.x * WN;
-        for (int t = 0; t < k; t += WK) {
-            // ldm 是行主序矩阵的 leading dimension：A 为 K，B 为 N
-            wmma::load_matrix_sync(a_frag, a + tile_row * k + t, k);
-            wmma::load_matrix_sync(b_frag, b + t * n + tile_col, n);
-            wmma::mma_sync(c_frag, a_frag, b_frag, c_frag);
-        }
-        wmma::store_matrix_sync(c + tile_row * n + tile_col, c_frag, n,
-                                wmma::mem_row_major);
-    }
-
-    // 主机侧启动：每个 block 一个 warp，负责一个 16×16 的输出分块
-    dim3 grid(n / WN, m / WM);
-    wmma_matmul<<<grid, 32>>>(d_a, d_b, d_c, m, n, k);
-    cudaDeviceSynchronize();  // 同步完成后再把结果拷贝回主机
-
-使用 WMMA 时需要注意：
-
-+ ``load_matrix_sync`` 的最后一个参数是矩阵的 leading dimension，行主序下 A 是 K、B 是 N，传错会得到错误结果
-+ 矩阵维度必须是 16 的倍数，且每个 warp 负责一个 16×16 的输出分块
-+ kernel launch 是异步的，D2H 拷贝前要有正确的同步
-+ WMMA 是较早期的 Tensor Core 接口；在新架构上还可以使用更底层的 ``mma`` PTX 指令（支持更大分块和混合精度），以及 TMA、WGMMA 等特性

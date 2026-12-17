@@ -1,4 +1,4 @@
-进阶与参考
+进阶主题
 ==============
 
 多GPU编程
@@ -47,34 +47,51 @@ PTX（Parallel Thread Execution）是 NVIDIA 定义的虚拟指令集。``nvcc``
 + `Parallel Thread Execution ISA <https://docs.nvidia.com/cuda/parallel-thread-execution/>`_
 + `Inline PTX Assembly <https://docs.nvidia.com/cuda/inline-ptx-assembly/index.html>`_
 
-CUDA编程参考文档
---------------------
+Tensor Core
+------------
 
-+ `CUDA FAQ <https://developer.nvidia.com/cuda-faq>`_
-+ `CUDA Toolkit Documentation <https://docs.nvidia.com/cuda/>`_
-+ `CUDA python <https://nvidia.github.io/cuda-python/index.html>`_
-+ `NVIDIA Deep Learning Performance <https://docs.nvidia.com/deeplearning/performance/>`_
-+ `CUDA Education & Training <https://developer.nvidia.com/cuda-education-training>`_
-+ `NVIDIA CUDA-X Libraries <https://developer.nvidia.com/gpu-accelerated-libraries>`_
-+ `Compiling CUDA with clang <https://llvm.org/docs/CompileCudaWithLLVM.html>`_
-+ `NVIDIA Ampere Architecture In-Depth <https://developer.nvidia.com/zh-cn/blog/nvidia-ampere-architecture-in-depth/>`_
-+ `GPU 兼容性的那些事 <http://wsfdl.com/kubernetes/2019/05/08/versions_in_gpu.html>`_
-+ `CUDATutorial <https://cuda-tutorial.github.io/index.html>`_
-+ `Matching CUDA arch and CUDA gencode for various NVIDIA architectures <https://arnon.dk/matching-sm-architectures-arch-and-gencode-for-various-nvidia-cards/>`_
-+ https://carpentries-incubator.github.io/lesson-gpu-programming/
-+ `CUDA — Memory Model <https://medium.com/analytics-vidhya/cuda-memory-model-823f02cef0bf>`_
-+ `GPU Programming <http://courses.cms.caltech.edu/cs179/>`_
-+ `An Efficient Matrix Transpose in CUDA C/C++ <https://developer.nvidia.com/blog/efficient-matrix-transpose-cuda-cc>`_
+Tensor Core 对外的 warp 级编程接口是 WMMA（Warp Matrix Multiply-Accumulate），文档见 https://developer.nvidia.com/blog/programming-tensor-cores-cuda-9/ 。WMMA 以 ``16×16×16`` 的分片（fragment）为单位执行矩阵乘累加，要求矩阵维度是 16 的倍数。
 
-硬件规格说明
-````````````````````````````````````````````````
-#. `H100 <https://resources.nvidia.com/en-us-tensor-core/nvidia-tensor-core-gpu-datasheet>`_
-#. `A100 <https://www.nvidia.com/content/dam/en-zz/Solutions/Data-Center/a100/pdf/nvidia-a100-datasheet-us-nvidia-1758950-r4-web.pdf>`_
-#. `RTX A4000 <https://www.nvidia.com/content/dam/en-zz/Solutions/gtcs21/rtx-a4000/nvidia-rtx-a4000-datasheet.pdf>`_
-#. `RTX 3090 <https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3090-3090ti/>`_
+下面的 kernel 计算行主序的 ``C = A * B``，A 为 M×K 的 ``half``，B 为 K×N 的 ``half``，C 为 M×N 的 ``float``。完整示例（含 CPU 结果校验）见 ``examples/07_matmul_wmma.cu``：
 
-其他
-````````````````````````````````````````````````
+.. code-block:: cuda
 
-#. `Enabling GPUs in the Container Runtime Ecosystem <https://developer.nvidia.com/blog/gpu-containers-runtime/>`_
-#. `Rocm <https://sep5.readthedocs.io/en/latest/index.html>`_
+    #include <cuda_fp16.h>
+    #include <mma.h>
+
+    namespace wmma = nvcuda::wmma;
+
+    constexpr int WM = 16;
+    constexpr int WN = 16;
+    constexpr int WK = 16;
+
+    __global__ void wmma_matmul(const half* a, const half* b, float* c,
+                                int m, int n, int k) {
+        wmma::fragment<wmma::matrix_a, WM, WN, WK, half, wmma::row_major> a_frag;
+        wmma::fragment<wmma::matrix_b, WM, WN, WK, half, wmma::row_major> b_frag;
+        wmma::fragment<wmma::accumulator, WM, WN, WK, float> c_frag;
+        wmma::fill_fragment(c_frag, 0.0f);
+
+        int tile_row = blockIdx.y * WM;
+        int tile_col = blockIdx.x * WN;
+        for (int t = 0; t < k; t += WK) {
+            // ldm 是行主序矩阵的 leading dimension：A 为 K，B 为 N
+            wmma::load_matrix_sync(a_frag, a + tile_row * k + t, k);
+            wmma::load_matrix_sync(b_frag, b + t * n + tile_col, n);
+            wmma::mma_sync(c_frag, a_frag, b_frag, c_frag);
+        }
+        wmma::store_matrix_sync(c + tile_row * n + tile_col, c_frag, n,
+                                wmma::mem_row_major);
+    }
+
+    // 主机侧启动：每个 block 一个 warp，负责一个 16×16 的输出分块
+    dim3 grid(n / WN, m / WM);
+    wmma_matmul<<<grid, 32>>>(d_a, d_b, d_c, m, n, k);
+    cudaDeviceSynchronize();  // 同步完成后再把结果拷贝回主机
+
+使用 WMMA 时需要注意：
+
++ ``load_matrix_sync`` 的最后一个参数是矩阵的 leading dimension，行主序下 A 是 K、B 是 N，传错会得到错误结果
++ 矩阵维度必须是 16 的倍数，且每个 warp 负责一个 16×16 的输出分块
++ kernel launch 是异步的，D2H 拷贝前要有正确的同步
++ WMMA 是较早期的 Tensor Core 接口；在新架构上还可以使用更底层的 ``mma`` PTX 指令（支持更大分块和混合精度），以及 TMA、WGMMA 等特性
