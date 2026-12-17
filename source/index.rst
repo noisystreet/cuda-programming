@@ -5,6 +5,8 @@ CUDA 开发环境、执行模型、内存模型与同步原语、API、NVCC、�
 
 .. toctree::
    :maxdepth: 2
+   :numbered:
+   :caption: 目录
 
    intro
    basics
