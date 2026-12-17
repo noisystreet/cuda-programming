@@ -74,6 +74,62 @@ shared memory 的作用域是同一个 block，生命周期与 block 相同。�
 #. https://developer.nvidia.com/blog/using-shared-memory-cuda-cc/
 #. https://medium.com/@fatlip/cuda-shared-memory-23cd1a0d4e39
 
+访存优化：合并、向量化与带宽上限
+````````````````````````````````````````````````````````````````
+
+大部分 kernel 在优化前就已经是访存带宽受限的，这时换算法不如把访存做对。第一步是算清楚"离带宽上限还有多远"：以 ``y = a * x + y`` 为例，每个元素读 ``x`` 、读 ``y`` 、写 ``y`` ，共 12 字节访存，于是
+
+.. code-block:: bash
+
+    有效带宽 = 12 * n / 耗时
+
+把这个数和 ``bandwidthTest`` 的 D2D 结果（或 ncu 的 SpeedOfLight 里 memory throughput）对比。已经达到峰值 80% 以上，说明是带宽受限，继续优化计算没有意义；只有三四成，才是访存模式有问题。
+
+**合并访存是前提**。一个 warp 的 32 个 lane 访问连续地址时，只需要一次 128 字节的事务；如果每个 lane 的步长是 32 个元素，同样的数据量就要拆成 32 次事务，带宽利用率直接掉到 1/32。这就是为什么大多数 kernel 都应该让 ``threadIdx.x`` 对应最内层、最连续的维度。
+
+**向量化访存是进一步的加速手段**。让每个线程一次搬运 16 字节（``float4`` / ``int4`` ），指令数降到四分之一，访存请求也更少：
+
+.. code-block:: cuda
+
+    __global__ void scale_vec4(float a, const float4* __restrict__ in,
+                               float4* __restrict__ out, int n4) {
+        const int stride = blockDim.x * gridDim.x;
+        for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n4; i += stride) {
+            float4 v = in[i];
+            v.x *= a;
+            v.y *= a;
+            v.z *= a;
+            v.w *= a;
+            out[i] = v;
+        }
+    }
+
+主机侧把指针重新解释即可，``cudaMalloc`` 的返回值至少 256 字节对齐，满足 16 字节的要求：
+
+.. code-block:: cuda
+
+    const float4* d_in4 = reinterpret_cast<const float4*>(d_in);
+    scale_vec4<<<grid, block>>>(a, d_in4, d_out4, n / 4);
+
+几个容易踩的坑：
+
++ ``float3`` 是 12 字节，不是 2 的幂，无法生成 16 字节的向量访存，遍历三维数据时也不连续，不要用它做向量化
++ 用 ``double2`` （16 字节）或 ``int4`` 时同样要保证对齐；对结构体数组要显式 ``alignas(16)``
++ 结构体数组（AoS）会把一个元素的多个字段打包在一起，warp 访问时步长不是 4 字节，无法合并。改成结构体数组到数组（SoA），或者干脆拆成多个数组
++ 元素总数不是 4 的整数倍时，要么单独处理尾巴，要么让 kernel 用 ``if (i < n4)`` 之外再补一个标量循环
+
+三段式优化在同一份数据上的效果可以直接跑出来：
+
+.. code-block:: bash
+
+    make -C examples && ./examples/bin/13_grid_stride
+
+``examples/13_grid_stride.cu`` 对比一次性覆盖、grid-stride、grid-stride + ``float4`` 三种写法，并打印各自的 GB/s。RTX 4060 Laptop 上 16M 元素的实测约为 197 / 201 / 206 GB/s：前两者基本持平（带宽已经用满，grid 开多大并不影响结果），``float4`` 只多出 3% 左右。三者都只有 272 GB/s 峰值的七成多，瓶颈在带宽本身而不是指令数；如果连三四成都不到，问题多半在并行度不足或访存不合并，而不是缺向量化。
+
+.. tip::
+
+   向量化不改变访存总量，只是减少指令数、提高单次请求的字节数。如果 kernel 本来就被显存带宽卡住，它最多帮你把那几个百分点补齐；真正要提带宽，只能减少访存（复用、压缩、走 shared memory），或者换更快的存储层次。
+
 性能分析工具:nsys 与 ncu
 ````````````````````````````````````````````````````````````````
 

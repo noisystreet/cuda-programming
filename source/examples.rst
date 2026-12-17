@@ -30,6 +30,43 @@
 
 主机侧调用顺序为：``cudaMalloc`` 分配设备内存 → ``cudaMemcpy`` 拷贝输入 → 启动 kernel → ``cudaDeviceSynchronize`` （或隐式同步的 ``cudaMemcpy`` ）等待完成 → 拷贝结果回主机 → ``cudaFree`` 释放。
 
+访存带宽：grid-stride 与向量化
+----------------------------------
+
+数组相加这类 kernel 的瓶颈在显存带宽而不是计算，写法差别直接反映在 GB/s 上。``examples/13_grid_stride.cu`` 在同一份 16M 元素的数据上对比三种写法：
+
++ 一次性覆盖：线程数等于元素数，grid = 65536
++ grid-stride loop：grid 固定为"SM 数 × 每 SM 驻留 block 数"，与数据规模无关
++ grid-stride + ``float4`` ：每个线程一次搬运 16 字节
+
+.. code-block:: cuda
+
+    // grid-stride：stride 是整张 grid 的线程总数
+    const int stride = blockDim.x * gridDim.x;
+    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {
+        y[i] = fmaf(kAlpha, x[i], y[i]);
+    }
+
+    // 向量化：x、y 已按 float4 解释，n4 = n / 4
+    const int stride4 = blockDim.x * gridDim.x;
+    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n4; i += stride4) {
+        float4 xv = x[i];
+        float4 yv = y[i];
+        yv.x = fmaf(kAlpha, xv.x, yv.x);
+        yv.y = fmaf(kAlpha, xv.y, yv.y);
+        yv.z = fmaf(kAlpha, xv.z, yv.z);
+        yv.w = fmaf(kAlpha, xv.w, yv.w);
+        y[i] = yv;
+    }
+
+程序会打印每种写法的 grid、耗时和带宽（``12 * n / 耗时``，因为每个元素读 x、读 y、写 y）。grid 一栏能直接看出 65536 与 144 的差别；最后一行的 ``verify float4: PASS`` 校验向量化版本的结果。在 RTX 4060 Laptop 上实测，三种写法的带宽分别约为 197 / 201 / 206 GB/s —— 都只有显存带宽峰值（272 GB/s）的七成多，说明这个 kernel 已经被带宽卡住，换写法只能在几个百分点上打转。
+
+.. code-block:: bash
+
+    make -C examples && ./examples/bin/13_grid_stride
+
+注意 ``float4`` 要求指针 16 字节对齐（``cudaMalloc`` 的返回值满足），且元素总数要是 4 的倍数，否则尾部元素会漏算。理论上限与优化思路见 :doc:`basics` 的 grid-stride 一节和 :doc:`performance` 的访存优化一节。
+
 矩阵乘法
 ------------
 
@@ -73,7 +110,7 @@
 归约
 ------------
 
-归约（reduction）把一组数据汇总成一个值，求和、求最值、求均方根都属于这一类。它是并行程序的第二个通用模式（第一个是矩阵式的逐元素并行），难点在于**跨线程合并结果**。
+归约（reduction）把一组数据汇总成一个值，求和、求最值、求均方根都属于这一类。它是并行程序的第二个通用模式（第一个是矩阵式的逐元素并行），难点在于 **跨线程合并结果**。
 
 ``examples/09_reduction.cu`` 用同一份 16M 元素的输入实现了三种写法：
 
@@ -140,7 +177,66 @@
      - 1.7e-02
      - 比 shuffle 慢约 63x
 
-原子版本的 1.7% 误差不是 bug，而是浮点累加顺序不确定导致的精度损失——这和性能无关，但意味着**原子累加不能用于要求确定性的场景**。此外，block 级归约只产出每个 block 的部分和，还需要第二个 kernel（或主机侧）把部分和再合并一次；示例中的 ``final_reduce`` 就是这一步。
+原子版本的 1.7% 误差不是 bug，而是浮点累加顺序不确定导致的精度损失——这和性能无关，但意味着 **原子累加不能用于要求确定性的场景**。此外，block 级归约只产出每个 block 的部分和，还需要第二个 kernel（或主机侧）把部分和再合并一次；示例中的 ``final_reduce`` 就是这一步。
+
+线程栅栏与跨 block 同步
+----------------------------
+
+上面的两段式归约需要两次 launch 和一次全局同步。``examples/14_memory_fence.cu`` 换了个思路：让"最后一个写完的 block"顺手把收尾做掉，一次 launch 完成整个归约。核心是用 ``__threadfence()`` + ``atomicInc`` 判断自己是不是最后一个：
+
+.. code-block:: cuda
+
+    __device__ unsigned int g_retired = 0;   // 已写完部分和的 block 数
+
+    // ...
+    if (threadIdx.x == 0) {
+        partial[blockIdx.x] = v;
+        __threadfence();                       // 先让部分和对其他 block 可见
+        unsigned int ticket = atomicInc(&g_retired, gridDim.x - 1);
+        am_last = (ticket == gridDim.x - 1);   // 领到最后一个号
+    }
+    __syncthreads();                           // 把 am_last 广播给整个 block
+
+    if (am_last) {
+        float sum = 0.0f;
+        for (int i = threadIdx.x; i < gridDim.x; i += blockDim.x) {
+            sum += partial[i];
+        }
+        // ... 再归约一次并写回 out[0] ...
+    }
+
+三个关键点：
+
++ ``__threadfence()`` 不能省。没有它，最后一个 block 可能在别的 block 的部分和还停留在写缓冲时就开读，得到的是旧值
++ ``atomicInc(&g_retired, gridDim.x - 1)`` 计数到上限后自动回绕到 0，所以每次 launch 结束计数器自动归零，主机侧不需要重置
++ ``am_last`` 是 shared 变量，必须靠 ``__syncthreads()`` 广播；让其他线程直接读 thread 0 的局部变量是错的
+
+示例在 16M 和 1M 元素上各跑一遍，并校验两种写法的结果（相对误差约 3.6e-08，来自浮点累加顺序差异）：
+
+.. list-table::
+   :header-rows: 1
+
+   * - 数据量
+     - 两段式
+     - 单段式
+     - 加速比
+   * - 16M 元素
+     - 约 0.27 ms
+     - 约 0.27 ms
+     - 1.00x
+   * - 1M 元素
+     - 约 5.7 µs
+     - 约 5.0 µs
+     - 1.15x
+
+结论比"能不能省一次 launch"更微妙：单段式省下的就是那一次 launch 的时间，kernel 越短它占比越高。16M 元素时 kernel 本身已经 0.27 ms，省下的几微秒被完全掩盖；1M 元素时 kernel 只有几微秒，才能看出 15% 左右的差距。
+
+还有两个前提：
+
++ grid 尺寸要固定在同时驻留的 block 数（示例是 144 个）。如果像朴素写法那样给每个元素一个 block（16M 元素就是 65536 个 block），每个 block 都要做一次 ``__threadfence()`` 和一次**同地址**的 ``atomicInc``，实际测下来单段式反而比两段式慢 25% 左右
++ 这类错误的特点是小数据量下经常"碰巧正确"，数据量一大才偶发，因此不要靠跑通一次就认为写对了
+
+内存模型、fence 的准确语义以及自旋等待的死锁风险见 :doc:`memory_model`。
 
 原子操作
 ------------
@@ -162,7 +258,7 @@
         return old;
     }
 
-原子操作真正的性能陷阱是**热点地址**。``examples/10_atomics.cu`` 统计 16M 个元素落入 256 个 bin 的直方图，对比两种做法：
+原子操作真正的性能陷阱是 **热点地址**。``examples/10_atomics.cu`` 统计 16M 个元素落入 256 个 bin 的直方图，对比两种做法：
 
 + 全局直方图：每个线程直接 ``atomicAdd(&hist[bin], 1)``
 + shared 私有直方图：每 block 先在 shared memory 里累计，最后只对全局做 256 次原子加
@@ -196,10 +292,64 @@
 
 减少原子竞争的思路可以归纳为三条：把累加搬到片上（shared memory）、按地址分片让不同 warp 负责不同区间、减少参与累加的线程数（先做 warp 内归约再原子加一次）。
 
+warp 级原语
+----------------
+
+同一 warp 的 32 个 lane 共享指令流，可以用 warp 级原语直接在寄存器之间交换数据，不必经过 shared memory。``examples/15_warp_primitives.cu`` 用四个原语实现了 warp 聚合的直方图：
+
++ ``__ballot_sync`` 算出本轮真正有效的 lane（处理不完整 warp 的尾巴）
++ ``__match_any_sync`` 找出与当前 lane 命中同一个 bin 的所有 lane
++ ``__ffs`` 从掩码中取最低位的 lane 号，作为这一组的 leader
++ ``__popc`` 数出这一组有多少 lane，由 leader 一次性提交
+
+.. code-block:: cuda
+
+    for (int base = blockIdx.x * blockDim.x; base < n; base += stride) {
+        int i = base + threadIdx.x;
+        bool valid = i < n;
+        unsigned int mask = __ballot_sync(0xffffffffu, valid);
+        int bin = valid ? (in[i] & (kBins - 1)) : -1;
+
+        unsigned int peers = 0;
+        if (valid) {
+            peers = __match_any_sync(mask, bin);
+        }
+        int leader = __ffs(peers) - 1;
+        if ((threadIdx.x & 31) == leader) {
+            atomicAdd(&hist[bin], __popc(peers));   // 32 次原子加压成 1 次
+        }
+    }
+
+效果是把"每个线程一次原子加"压缩成"每个 warp 每个 bin 一次原子加"，冲突越集中在少数 bin 上收益越大。示例把 bin 数取成 8，让同一个 warp 里大量 lane 命中同一个 bin，然后和朴素写法并排计时，并逐 bin 校验结果。RTX 4060 Laptop 上 16M 元素实测：朴素写法约 1.88 ms，warp 聚合约 0.50 ms，约 3.8 倍。
+
+.. tip::
+
+   这个优化对 bin 数很敏感。把 bin 数改成 256 后，同一 warp 内命中同一个 bin 的 lane 只剩两三个，聚合省下的原子操作抵不过多出来的三条 warp 原语，实测两种写法基本持平（都约 3.5 ms）。所以先判断冲突是否真的存在，再决定要不要聚合。
+
+同一个文件里还有一个 ``__shfl_up_sync`` 的前缀和示例：每个 lane 从左边相邻 lane 取值累加，经过 5 轮就能得到 warp 内的完整前缀和，全程不碰 shared memory：
+
+.. code-block:: cuda
+
+    int v = in[i];
+    for (int offset = 1; offset < 32; offset <<= 1) {
+        int nv = __shfl_up_sync(0xffffffffu, v, offset);
+        if ((threadIdx.x & 31) >= offset) {
+            v += nv;
+        }
+    }
+    out[i] = v;   // 每个 lane 拿到本 warp 内到自己的累计值
+
+两点约束：
+
++ Volta 之后，warp 原语的 mask 必须写"实际参与的 lane"。示例里的循环条件按 block 统一，所有 lane 都会参与；如果部分线程已经 ``return``，写死 ``0xffffffffu`` 就是未定义行为
++ ``__match_any_sync`` / ``__match_all_sync`` 需要 sm_70 及以上；``__shfl_*_sync``、``__ballot_sync`` 在更老的架构上也能用，但 mask 会被忽略
+
+原语清单、内存序以及 mask 的完整规则见 :doc:`memory_model`。
+
 shared memory 与 bank conflict
 ------------------------------------
 
-shared memory 被切成 32 个 bank（与 warp 大小一致），每个 bank 宽 4 字节，地址按 ``地址 / 4 % 32`` 映射到 bank。一个 warp 的 32 个 lane 如果访问落在**同一个 bank 的不同地址**上，硬件只能串行处理，称为 bank conflict；如果落在同一地址，则走广播，不算冲突。
+shared memory 被切成 32 个 bank（与 warp 大小一致），每个 bank 宽 4 字节，地址按 ``地址 / 4 % 32`` 映射到 bank。一个 warp 的 32 个 lane 如果访问落在 **同一个 bank 的不同地址** 上，硬件只能串行处理，称为 bank conflict；如果落在同一地址，则走广播，不算冲突。
 
 最典型的冲突场景是按列访问二维数组。假定 shared memory 里有一块 ``[32][32]`` 的 tile，``STRIDE`` 是每行元素个数：
 

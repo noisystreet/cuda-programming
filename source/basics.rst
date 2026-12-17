@@ -167,7 +167,7 @@ CUDA 的内存层次决定了程序能跑多快，按距离计算单元的远近
      - 进程
      - 微秒级（PCIe / NVLink）
 
-延迟之外还要看带宽：以本机为例，显存带宽约 256 GB/s（128-bit 位宽 × 8 Gbps），而跨 PCIe 的拷贝通常只有 20 ~ 30 GB/s，相差一个数量级。所以能用一次大拷贝解决的事情，不要拆成很多次小拷贝。
+延迟之外还要看带宽：以本机为例，显存带宽约 272 GB/s（128-bit 位宽 × 17 Gbps），而跨 PCIe 的拷贝通常只有 20 ~ 30 GB/s，相差一个数量级。所以能用一次大拷贝解决的事情，不要拆成很多次小拷贝。
 
 Compute Capabilities
 ````````````````````````````````````````````````
@@ -268,7 +268,7 @@ warp 是调度的基本单位，大小固定为 32 个线程（``prop.warpSize``
 
 理解 warp 有三个直接后果：
 
-+ 同一个 warp 内的 32 个线程执行的是**同一条指令**，只是操作的数据不同，所以线程级并行不会减少指令条数
++ 同一个 warp 内的 32 个线程执行的是 **同一条指令**，只是操作的数据不同，所以线程级并行不会减少指令条数
 + 内存访问以 warp 为单位合并（coalescing）：32 个线程访问连续地址时只需一次事务，跨得越散事务越多
 + warp 是延迟隐藏的粒度：一个 warp 阻塞在访存上时，调度器切换到其他常驻 warp 继续发射，这就是 GPU 不需要乱序执行也能跑满的原因
 
@@ -369,5 +369,48 @@ CUDA对c++语言进行了拓展，使用kernel函数来定义在NVIDIA GPU上执
 
 + 线程的全局索引是 ``blockIdx.x * blockDim.x + threadIdx.x``；只用一个 block 时最多只能启动 1024 个线程，因此实际程序要按数据规模计算 grid 大小
 + 元素总数通常不是 block 大小的整数倍，必须加 ``if (i < n)`` 边界检查，否则会越界访问
+
+grid-stride loop 与线程粗化
+-----------------------------
+
+前面所有例子都用 ``grid = (n + block - 1) / block`` ，让线程数等于元素数。写法简单，但在数据量大时并不划算：n = 16M、block = 256 需要 65536 个 block，而 GPU 同时只能驻留 SM 数 × 每 SM 驻留 block 数（RTX 4060 上是 24 × 6 = 144）个 block，其余 6 万多个 block 只是排队等待。
+
+排队本身不慢，但它意味着 grid 尺寸和数据规模绑死：数据一变就要重算 grid，需要控制并发度时也无从下手。另一种写法是固定 grid 尺寸，让每个线程在循环里跨步遍历数据：
+
+.. code-block:: cuda
+
+    __global__ void scale(float a, const float* __restrict__ in,
+                          float* __restrict__ out, int n) {
+        const int stride = blockDim.x * gridDim.x;
+        for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {
+            out[i] = a * in[i];
+        }
+    }
+
+这种 grid-stride loop 有三个直接好处：
+
++ grid 尺寸由硬件并行度而不是数据规模决定，一次 launch 可以处理任意大小的输入
++ 索引计算、边界判断这些固定开销被摊薄到多次迭代上（带宽受限的 kernel 里这点提升通常测不出来，但计算密集时有用）
++ 天然适配"grid 尺寸不能超过同时驻留 block 数"的场景，例如下一章的 cooperative launch
+
+grid 该开多大？按"能同时驻留多少就开多少"，让运行时帮你算：
+
+.. code-block:: cuda
+
+    cudaDeviceProp prop{};
+    cudaGetDeviceProperties(&prop, 0);
+    int blocks_per_sm = 0;
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks_per_sm, scale, 256, 0);
+    int grid = prop.multiProcessorCount * blocks_per_sm;
+
+再往前一步是 **线程粗化** （thread coarsening）：让一个线程在一次循环里处理相邻的好几个元素（例如用 ``float4`` 一次搬 4 个），减少循环次数和索引开销，同时提高指令级并行。粗化程度不是越大越好，元素太多会降低可并行的线程数、增加寄存器压力，通常从 2 ~ 4 开始试。
+
+什么时候不需要 grid-stride：元素数只有几千、kernel 的计算量远大于索引开销、或者需要让硬件完全自由地做负载均衡时，``(n + block - 1) / block`` 的写法更直观，也足够快。
+
+``examples/13_grid_stride.cu`` 把三种写法放在同一份数据上对比：一次性覆盖、grid-stride、以及 grid-stride 加 ``float4`` 向量化。RTX 4060 Laptop 上 16M 元素实测，前两者都在 200 GB/s 上下、耗时几乎一致（约 1.03 ms vs 1.00 ms），只有向量化版本到 206 GB/s 左右。也就是说 grid-stride 本身**不提速**——这个 kernel 已经被显存带宽卡住，block 多到排队还是刚好铺满，结果都一样。它的价值在于把 grid 尺寸从数据规模里解耦出来，并为下面要讲的 cooperative launch 这类"grid 不能超过驻留上限"的场景做准备。向量化访存的细节见 :doc:`performance` 的访存优化一节。
+
+.. code-block:: bash
+
+    make -C examples && ./examples/bin/13_grid_stride
 
 .. [#cuda_kernel] https://docs.nvidia.com/cuda/cuda-c-programming-guide/#kernels

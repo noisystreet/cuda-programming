@@ -47,7 +47,7 @@ runtime API 与 driver API 的取舍
      - ``cudaError_t`` + ``cudaGetErrorString``
      - ``CUresult`` + ``cuGetErrorString``
 
-绝大多数场景用 runtime API 就够了。只有需要**在运行时按需加载 kernel**（插件式架构、JIT 编译用户代码）、要和已有的 CUDA 上下文集成、或需要 runtime API 没有暴露的底层能力时，才值得动用 driver API。
+绝大多数场景用 runtime API 就够了。只有需要 **在运行时按需加载 kernel** （插件式架构、JIT 编译用户代码）、要和已有的 CUDA 上下文集成、或需要 runtime API 没有暴露的底层能力时，才值得动用 driver API。
 
 ``examples/12_driver_api.cu`` 走了一遍完整流程：
 
@@ -66,7 +66,7 @@ runtime API 与 driver API 的取舍
 
 ``cuLaunchKernel`` 的参数不做编译期检查，类型必须和 kernel 签名严格对应，传错通常表现为结果错误而不是报错。
 
-另一个实际会踩的坑：``cuModuleLoad`` 传入 PTX 时由驱动做 JIT，要求**驱动版本不低于编译该 PTX 的 toolkit**。版本落后时会报 ``the provided PTX was compiled with an unsupported toolchain`` ，此时改用 ``nvcc -cubin`` 生成的 cubin，或把 toolkit 与驱动对齐。
+另一个实际会踩的坑：``cuModuleLoad`` 传入 PTX 时由驱动做 JIT，要求 **驱动版本不低于编译该 PTX 的 toolkit**。版本落后时会报 ``the provided PTX was compiled with an unsupported toolchain`` ，此时改用 ``nvcc -cubin`` 生成的 cubin，或把 toolkit 与驱动对齐。
 
 CUDA程序和编译
 ````````````````````````````````````````````````
