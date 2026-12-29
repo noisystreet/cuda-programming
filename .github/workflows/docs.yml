@@ -53,6 +53,14 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
+      - name: Enhance SEO
+        uses: noisystreet/noisystreet.github.io/.github/actions/seo@main
+        with:
+          root: 'build/html'
+          base-url: 'https://noisystreet.github.io/cuda-programming/'
+          site-name: 'CUDA 编程实战'
+          description: '开发环境、执行模型、内存模型与同步原语、API、NVCC、性能优化与常用库，附可编译运行的示例。'
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
