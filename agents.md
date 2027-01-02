@@ -73,7 +73,8 @@ python3 web/build_all.py --only "CUDA 编程实战"
 
 ## 硬性约束
 
-1. **`make check` 必须全绿**。`lint` 目标用 `-W --keep-going` 构建，任何 Sphinx 警告都视为失败；不要为了让告警消失而放宽 `-W`。
+1. **`make check` 必须全绿**。`lint` 目标用 `-W --keep-going` 构建，任何 Sphinx 警告都视为失败；不要为了让告警消失而放宽 `-W`。拼写检查的范围与 CI 对齐（扫全部 git 已跟踪的文本文件），`LICENSE`、`Makefile`、CI 配置也在其中。
+1.1 **先装 pre-commit hook 再动手**：`pre-commit install`（只需一次）。CI 的 `check` 任务跑的就是 `.pre-commit-config.yaml` 里的 10 个 hook，本地不装就会漏掉 `end-of-file-fixer`、`check-yaml`、`detect-private-key` 这些 `make check` 不覆盖的项——曾经因此让 `LICENSE` 缺末尾换行、`reused` 被写成带连字符的形式，一路合进 PR。
 2. **文档与示例的唯一来源是 `examples/`**。正文要展示示例代码时，一律用 `literalinclude` 引用，不得复制粘贴代码块：
    ```rst
    .. literalinclude:: ../examples/09_reduction.cu

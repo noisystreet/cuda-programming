@@ -9,6 +9,11 @@ SPHINX_LINT   ?= sphinx-lint
 CODESPELL     ?= codespell
 CXX_FILES     := $(wildcard examples/*.cu) $(wildcard examples/*.cuh)
 
+# 拼写检查范围与 CI 的 pre-commit 对齐：扫全部已跟踪的文本文件，而不只是 source/
+SPELL_FILES   := $(or $(shell git ls-files '*.rst' '*.md' '*.py' '*.cu' '*.cuh' '*.yml' \
+                 '*.yaml' '*.txt' LICENSE Makefile 2>/dev/null), \
+                 "$(SOURCEDIR)" examples README.md agents.md)
+
 help:
 	@$(SPHINXBUILD) -M help "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) $(O)
 
@@ -23,7 +28,7 @@ format-check:
 lint:
 	$(SPHINXBUILD) -b html -E -W --keep-going "$(SOURCEDIR)" "$(BUILDDIR)/html"
 	$(SPHINX_LINT) "$(SOURCEDIR)"
-	$(CODESPELL) --ignore-words-list=coo "$(SOURCEDIR)" examples README.md agents.md
+	$(CODESPELL) --ignore-words-list=coo $(SPELL_FILES)
 
 check: format-check lint
 
