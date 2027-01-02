@@ -218,4 +218,4 @@ GPU 侧的并发靠 stream，主机侧的并发靠线程。两者配合时有几
    + pin 内存、统一内存与内存池见 :doc:`memory_management`
    + 官方导览：`GPU Pro Tip: CUDA 7 Streams Simplify Concurrency <https://developer.nvidia.com/blog/gpu-pro-tip-cuda-7-streams-simplify-concurrency/>`_
    + CUDA Graph 的官方说明：`Getting Started with CUDA Graphs <https://developer.nvidia.com/blog/cuda-graphs/>`_
-   + 多卡场景下的跨设备 event 与 NCCL 用法见 :doc:`advanced`
+   + 多卡场景下的跨设备 event 与 NCCL 用法见 :doc:`multi_gpu`

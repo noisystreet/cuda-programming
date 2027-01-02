@@ -198,7 +198,7 @@ cuBLAS 是"调一个函数"，CUB 是"调一个算法"，CUTLASS 是"用模板�
 + **cuSOLVER**：稠密/稀疏分解与求解（LU、QR、SVD、特征值）
 + **cuRAND**：随机数生成，支持多种分布和生成器，注意"同一 seed 在主机端和设备端给的序列不同"
 + **cuDNN**：深度学习算子（卷积、RNN、Attention），走 Graph API 才能拿到融合收益
-+ **NCCL**：多卡集合通信，见 :doc:`advanced` 的多 GPU 一节
++ **NCCL**：多卡集合通信，见 :doc:`multi_gpu`
 
 什么时候还是自己写
 ----------------------
@@ -216,7 +216,7 @@ cuBLAS 是"调一个函数"，CUB 是"调一个算法"，CUTLASS 是"用模板�
 
    + cuBLAS、cuDNN、cuSPARSE、Thrust 的接口速查见 :doc:`appendix`
    + Tensor Core 的精度谱系与 WMMA 用法见 :doc:`advanced`
-   + 手写的归约、直方图、warp 原语见 :doc:`examples` 与 :doc:`memory_model`
+   + 手写的归约、直方图、warp 原语见 :doc:`patterns` 与 :doc:`memory_model`
    + 官方库总览：`NVIDIA CUDA-X Libraries <https://developer.nvidia.com/gpu-accelerated-libraries>`_
    + `CCCL <https://github.com/NVIDIA/cccl>`_ ：CUB、Thrust、libcu++ 的源码与文档
    + `CUTLASS <https://github.com/NVIDIA/cutlass>`_ ：源码、示例与 `文档 <https://docs.nvidia.com/cutlass/>`_

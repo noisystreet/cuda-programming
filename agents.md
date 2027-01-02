@@ -20,14 +20,16 @@ cuda-programming/
 │   ├── index.rst              # 根文档（toctree 入口，章节顺序即阅读顺序）
 │   ├── intro.rst              # 简介与环境配置
 │   ├── basics.rst             # 执行模型与基础概念
+│   ├── examples.rst           # 入门示例（向量加法、带宽、launch 开销）
+│   ├── patterns.rst           # 并行模式（分块、归约、原子、warp 原语）
 │   ├── api.rst                # API 与 NVCC 编译选项
 │   ├── memory_management.rst  # 内存管理进阶（pinned/UM/池/VMM）
 │   ├── memory_model.rst       # 内存模型与同步原语
 │   ├── async.rst              # 异步执行与并发（stream/event/graph）
-│   ├── examples.rst           # 示例索引（正文代码全部来自 examples/）
 │   ├── performance.rst        # 性能分析与优化
-│   ├── libraries.rst          # 常用库实战（cuBLAS/CUB/Thrust）
-│   ├── advanced.rst           # 进阶主题
+│   ├── libraries.rst          # 常用库实战（cuBLAS/CUB/Thrust/CUTLASS）
+│   ├── multi_gpu.rst          # 多卡编程（拓扑/P2P/NCCL）
+│   ├── advanced.rst           # 贴近硬件：PTX、内联汇编、Tensor Core
 │   ├── appendix.rst           # 附录（速查与外部资料）
 │   ├── conf.py                # Sphinx 配置
 │   └── _static/               # custom.css 与 mermaid 图（*.mmd）
