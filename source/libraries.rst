@@ -1,7 +1,7 @@
 常用库实战
 ================
 
-前面几章的代码都是手写的：手写分块、手写归约、手写 warp 原语。这些练习的价值在于理解机制，但真正交付时，绝大部分"标准形状"的工作应该交给库。本章用三个库把这件事说清楚：cuBLAS（稠密线性代数）、CUB（设备级算法原语）、Thrust（STL 风格的并行算法），每个都配一个可编译运行的示例和实测数据。
+前面几章的代码都是手写的：手写分块、手写归约、手写 warp 原语。这些练习的价值在于理解机制，但真正交付时，绝大部分"标准形状"的工作应该交给库。本章按"离应用的距离"由近到远讲四个库：cuBLAS（稠密线性代数，调一个函数）、CUB（设备级算法原语，调一个算法）、Thrust（STL 风格的并行算法）、CUTLASS（用模板拼一个 kernel）。前三个各配一个可编译运行的示例和实测数据，CUTLASS 因为不是 Toolkit 的一部分，用示意代码加取舍分析来说明。
 
 先给一个数量级感受。``examples/19_tensorcore_tf32.cu`` 里手写的分块 FP32 GEMM 在 512³ 上跑到 1.02 TFLOPS，而 ``examples/22_cublas_gemm.cu`` 调 cuBLAS 做同样规模是 7.26 TFLOPS——**同样一颗芯片，7 倍差距**。这不是说手写没有意义（学习、定制融合、库覆盖不到的形状都需要手写），而是说：能用库的地方先确认库的收益，再决定要不要动手。
 
@@ -120,6 +120,74 @@ Thrust 的几个实用点：
 
    Thrust 的方便是有代价的：一次 ``thrust::reduce`` 内部可能做多次 kernel launch 和临时分配，时间线上看是几段不连续的 kernel。要在生产代码里用，先用 ``nsys`` 看清它到底发了什么，再决定留在 Thrust 还是换成 CUB 的 device-wide 接口（后者临时内存由你控制）。
 
+CUTLASS：需要定制 GEMM 时的起点
+--------------------------------
+
+cuBLAS 是"调一个函数"，CUB 是"调一个算法"，CUTLASS 是"用模板拼一个 kernel"。它是 NVIDIA 开源的 header-only 模板库，把 GEMM（以及卷积、Attention 等）拆成可组合的部件：global 到 shared 的搬运策略、warp 级 ``mma`` 的形状、主循环的流水级数、epilogue 干什么。产物的性能与 cuBLAS 同一水平，代价是你得选对那一长串模板参数。
+
+.. note::
+
+   CUTLASS 不是 CUDA Toolkit 的组成部分，需要单独 clone 仓库并把 ``include/`` 加进头文件搜索路径（``-I/path/to/cutlass/include`` ）。因此本项目的 ``examples/`` 里没有 CUTLASS 示例——它无法保证在任何装了 ``nvcc`` 的机器上编译。下面两段代码是 **示意** ，参数要按实际 shape 和目标架构调整。
+
+最小可用形态（2.x 风格的 ``device::Gemm`` 接口，3.x 中仍保留为 legacy）：
+
+.. code-block:: cuda
+
+    // 示意：FP16 输入、FP32 累加、FP32 输出。示例目录里没有对应文件
+    #include <cutlass/gemm/device/gemm.h>
+
+    using Gemm = cutlass::gemm::device::Gemm<
+        cutlass::half_t, cutlass::layout::RowMajor,      // A
+        cutlass::half_t, cutlass::layout::RowMajor,      // B
+        float, cutlass::layout::RowMajor,                // C / D
+        float,                                          // 累加类型
+        cutlass::arch::OpClassTensorOp,                 // 用 Tensor Core
+        cutlass::arch::Sm80,                            // 目标架构
+        cutlass::gemm::GemmShape<128, 128, 32>,         // CTA tile
+        cutlass::gemm::GemmShape<64, 64, 32>,           // warp tile
+        cutlass::gemm::GemmShape<16, 8, 16>,            // mma 指令形状
+        cutlass::epilogue::thread::LinearCombination<float, 4, float, float>,
+        cutlass::gemm::threadblock::GemmIdentityThreadblockSwizzle<>,
+        3>;                                             // 流水级数
+
+    Gemm gemm_op;
+    cutlass::Status status = gemm_op({m, n, k}, {d_a, lda}, {d_b, ldb},
+                                     {d_c, ldc}, {d_c, ldc}, {alpha, beta});
+
+这一串模板参数就是 CUTLASS 的主要门槛，每个都对应一个设计决策：CTA tile 越大，寄存器压力和占用率的矛盾越尖锐；stage 数决定 ``cp.async`` 的流水深度，显存带宽受限时加 stage 有效；``OpClassTensorOp`` + ``Sm80`` 选定走哪一代 MMA 指令；epilogue 换成自定义 functor 就能把 bias、激活、反量化融进去——这正是 cuBLAS 不提供而 CUTLASS 提供的能力。
+
+3.x 起后端换成了 CuTe，接口变成"先用 ``CollectiveBuilder`` 拼出 kernel 类型，再套 ``GemmUniversalAdapter`` 执行"：
+
+.. code-block:: cuda
+
+    // 示意：Hopper 上的 FP16 GEMM，示例目录里没有对应文件
+    using GemmKernel = typename cutlass::gemm::collective::CollectiveBuilder<
+        cutlass::arch::Sm90, cutlass::arch::OpClassTensorOp,
+        cutlass::half_t, cutlass::layout::RowMajor, 8,
+        cutlass::half_t, cutlass::layout::RowMajor, 8,
+        float,
+        cutlass::gemm::GemmShape<128, 128, 64>,
+        cutlass::gemm::GemmShape<64, 64, 64>,
+        cutlass::gemm::GemmShape<16, 8, 16>,
+        cutlass::epilogue::TmaWarpSpecialized>::CollectiveKernel;
+
+    using Gemm = cutlass::gemm::device::GemmUniversalAdapter<GemmKernel>;
+
+好处是底层换成了 CuTe 的 layout / tiled copy 抽象，kernel 能跟着新一代硬件（TMA、thread block cluster）自动升级；代价是资料分成两套，网上搜到的示例大多还是 2.x 的 legacy 写法，照抄时要先确认版本。
+
+工程上要提前知道几件事：
+
++ **只实例化用到的配置**。CUTLASS 是模板库，每套 shape 与类型组合都会编出一份完整 kernel，全开会让编译时间到分钟级、二进制膨胀到几十 MB。实践中按输入规模准备两三套配置，运行时按 shape 分发
++ **参数检查别省**。``gemm_op.can_implement(args)`` 会告诉你这套配置能否处理当前 shape（对齐和 leading dimension 都要满足），失败时它直接返回错误，而不是算出一个错的结果
++ **workspace 要自己给**。split-K、stream-K 这类并行策略需要额外显存，先用 ``gemm_op.get_workspace_size(args)`` 查大小再分配
++ **先抄再调**。仓库自带 ``cutlass_profiler`` ，给定 shape 和数据类型后会枚举所有可用配置并实测性能，照着最快的那个抄参数，比读文档逐个试快得多
+
+什么时候值得上 CUTLASS：标准 GEMM 用 cuBLAS 就好；需要 **自定义 epilogue** （GEMM + bias + 激活 + 反量化）、特殊布局（分组 GEMM、MoE 的变长 expert）、或者要研究、复现某个 kernel 技巧时，CUTLASS 是现实选择——它让你不必从 ``__shared__`` 和 ``mma.sync`` 写起。
+
+.. tip::
+
+   CUTLASS 同时是一份好教材：仓库 ``examples/`` 目录下的例子按难度递增（从 ``00_basic_gemm`` 起步），一路教到 TMA 与 warp specialization。读完再回头看 :doc:`advanced` 的 Tensor Core 一节，会明白 cuBLAS 那 7.26 TFLOPS 是怎么攒出来的。
+
 其他库
 ----------
 
@@ -142,7 +210,7 @@ Thrust 的几个实用点：
 + **数据布局特殊**：分块稀疏、非规则访问、自定义数据结构（树、图），库的接口表达不了
 + **调用开销比计算还大**：单次调用处理的数据量太小，库内部的初始化就吃掉了收益
 
-判断顺序建议是：先确认库能不能满足（能就别自己写）→ 需要融合或自定义布局时用 CUTLASS / CUB 的 block 级原语搭 → 最后才从零手写。跳过前两步直接手写，通常是在重复造一个更慢的轮子。
+判断顺序建议是：先确认库能不能满足（能就别自己写）→ 需要融合或自定义布局时用 CUTLASS 拼，或者用 CUB 的 block 级原语搭 → 最后才从零手写。跳过前两步直接手写，通常是在重复造一个更慢的轮子。
 
 .. seealso::
 
@@ -151,4 +219,4 @@ Thrust 的几个实用点：
    + 手写的归约、直方图、warp 原语见 :doc:`examples` 与 :doc:`memory_model`
    + 官方库总览：`NVIDIA CUDA-X Libraries <https://developer.nvidia.com/gpu-accelerated-libraries>`_
    + `CCCL <https://github.com/NVIDIA/cccl>`_ ：CUB、Thrust、libcu++ 的源码与文档
-   + `CUTLASS <https://github.com/NVIDIA/cutlass>`_ ：需要定制 GEMM 时的起点
+   + `CUTLASS <https://github.com/NVIDIA/cutlass>`_ ：源码、示例与 `文档 <https://docs.nvidia.com/cutlass/>`_

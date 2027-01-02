@@ -7,7 +7,7 @@
 一本面向实战的中文 CUDA 教程，用 reStructuredText 编写、Sphinx 构建，线上托管在 GitHub Pages。
 
 - 目标读者：会 C++、想系统掌握 CUDA 编程与性能优化的开发者
-- 内容边界：开发环境、执行模型、Runtime/Driver API、NVCC 编译、内存管理与内存池、内存模型与同步原语、异步执行与多流、性能优化、常用库（cuBLAS/CUB/Thrust）与多 GPU
+- 内容边界：开发环境、执行模型、Runtime/Driver API、NVCC 编译、内存管理与内存池、内存模型与同步原语、异步执行与多流、性能优化、常用库（cuBLAS/CUB/Thrust/CUTLASS）与多 GPU
 - 不深入的内容：编译器与驱动的内部机制（见工作区的 `deep_dive_into_cuda`）、GPU 硬件微架构（见 `gpu_internal`）
 - 环境基线：Linux x86-64、CUDA Toolkit 12.x/13.x、`sm_89`（Ada Lovelace，RTX 4060 Laptop）
 - 线上地址：<https://noisystreet.github.io/cuda-programming/>
