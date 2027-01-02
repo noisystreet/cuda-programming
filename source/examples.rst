@@ -364,3 +364,79 @@ CUDA intrinsics 可以方便地实现一些常用操作，如 fp16/bf16 类型�
 
 + https://ion-thruster.medium.com/an-introduction-to-writing-fp16-code-for-nvidias-gpus-da8ac000c17f
 + https://docs.nvidia.com/cuda/cuda-math-api/index.html
+
+内联 PTX
+-------------
+
+``examples/18_ptx_intrinsics.cu`` 演示三类 C++ 层拿不到的 PTX 能力，并对结果做校验：
+
++ 用 ``%smid`` / ``%laneid`` / ``%clock64`` 读特殊寄存器，确认 lane 号与 SM 编号的取值
++ 用 inline PTX 的 ``shfl.sync.down.b32`` 手写 warp 归约，与 ``__shfl_down_sync`` 逐位比对
++ 用 ``cp.async`` 把 global 数据异步搬进 shared，与普通 ``ld``/``st`` 拷贝对照
+
+特殊寄存器部分：
+
+.. literalinclude:: ../examples/18_ptx_intrinsics.cu
+   :language: cuda
+   :start-at: // 读特殊寄存器
+   :end-before: // 用 inline PTX 的 shfl.sync.down.b32
+
+warp 归约的两种写法（内建函数与手写 PTX）结果必须完全一致，这也是验证 inline PTX 写对没有的最省事办法：
+
+.. literalinclude:: ../examples/18_ptx_intrinsics.cu
+   :language: cuda
+   :start-at: // 用 inline PTX 的 shfl.sync.down.b32
+   :end-before: __device__ __forceinline__ int warp_reduce_builtin
+
+``cp.async`` 部分：
+
+.. literalinclude:: ../examples/18_ptx_intrinsics.cu
+   :language: cuda
+   :start-at: // 用 cp.async 把 global 数据搬进 shared
+   :end-before: // 对照用的普通拷贝
+
+本机实测（64 MB 的 ``float4`` 数据，144 个 block）：``cp.async`` 0.670 ms / 200.4 GB/s，普通 ``ld``/``st`` 0.673 ms / 199.5 GB/s。两者持平是正常的——示例"搬完立刻用"，异步性被 ``wait_group 0`` 抵消了，收益要靠多阶段流水才能体现。机制、约束与流水线写法见 :doc:`advanced` 的 cp.async 一节。
+
+Tensor Core 精度对照
+--------------------------
+
+``examples/19_tensorcore_tf32.cu`` 在同一份输入上跑 FP32（CUDA core 分块）、TF32（WMMA）、FP16（WMMA）三条路径，以 CPU 双精度结果为基准统计误差：
+
++ FP32 路径：耗时 0.264 ms，1.02 TFLOPS，最大相对误差 4.4e-07
++ TF32 路径：耗时 0.073 ms，3.69 TFLOPS，最大相对误差 3.9e-05
++ FP16 路径：耗时 0.051 ms，5.31 TFLOPS，最大相对误差 3.9e-05（与 TF32 逐位相同）
+
+测试条件是 M=N=K=512、RTX 4060 Laptop、20 次取平均。TF32 与 FP16 误差一致不是巧合：两者的有效位都是 11 位，输入量化到同一批数、又都用 FP32 累加，区别只在数值范围。TF32 版本的核心循环：
+
+.. literalinclude:: ../examples/19_tensorcore_tf32.cu
+   :language: cuda
+   :start-at: // FP32 输入、TF32 运算
+   :end-before: template <typename Launch>
+
+注意分片形状退化为 ``16×16×8``，且载入后必须显式调用 ``wmma::__float_to_tf32`` 舍掉尾数。三个路径的完整实现、精度谱系与"什么时候值得用"见 :doc:`advanced` 的 Tensor Core 一节。
+
+多 GPU
+------------
+
+``examples/20_multi_gpu.cu`` 枚举设备、打印 P2P 能力矩阵，并在双卡机器上做跨卡拷贝校验与带宽测量；单卡机器会自动跳过跨卡部分并照常返回 ``PASS``：
+
+.. literalinclude:: ../examples/20_multi_gpu.cu
+   :language: cuda
+   :start-at: // 1. 枚举设备
+   :end-before: if (count < 2) {
+
+开启 peer access 是 **单向** 的，两个方向要各开一次：
+
+.. literalinclude:: ../examples/20_multi_gpu.cu
+   :language: cuda
+   :start-at: // 2. 双向开启 peer access
+   :end-before: // 3. 跨卡拷贝
+
+跨卡拷贝容易踩的坑是发起位置：``cudaMemcpyPeerAsync`` 的 stream 必须是 **目标设备** 上的流。
+
+.. literalinclude:: ../examples/20_multi_gpu.cu
+   :language: cuda
+   :start-at: // 3. 跨卡拷贝
+   :end-before: const float ms = time_ms(copy);
+
+本机只有一张卡，输出为 ``visible devices: 1`` / ``peer from 0: 0`` / ``single GPU: peer-copy path skipped``。拓扑解读、跨卡同步与 NCCL 的用法见 :doc:`advanced` 的多 GPU 编程一节。
