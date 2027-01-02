@@ -30,7 +30,7 @@ cuda-programming/
 │   └── _static/               # custom.css 与 mermaid 图（*.mmd）
 ├── examples/                  # 可编译运行的示例，唯一代码来源
 │   ├── common.cuh             # CUDA_CHECK / CUDA_CHECK_LAST 等公共宏
-│   ├── 01_hello.cu … 15_warp_primitives.cu
+│   ├── 01_hello.cu … 20_multi_gpu.cu
 │   ├── driver_kernel.cu       # 只编成 cubin，供 12_driver_api 加载
 │   └── Makefile               # nvcc 构建规则，产物在 examples/bin/
 ├── Makefile                   # 文档构建与质量门禁
