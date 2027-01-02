@@ -18,6 +18,7 @@ CUDA 开发环境、执行模型、API、NVCC、内存管理、异步执行与�
 | `source/async.rst` | 隐式同步点、stream 语义、event、流优先级、多流流水线、CUDA Graph |
 | `source/performance.rst` | 性能分析工具、访存优化、bank conflict、指令级优化 |
 | `source/libraries.rst` | 常用库实战：cuBLAS、CUB、Thrust、CUTLASS，以及何时自己写 |
+| `source/capstone.rst` | 综合实战：softmax 从朴素到接近带宽上限的完整优化链 |
 | `source/multi_gpu.rst` | 多卡编程：设备管理、拓扑、P2P、跨卡同步、NCCL |
 | `source/advanced.rst` | 贴近硬件：PTX 与内联汇编、Tensor Core |
 | `source/appendix.rst` | 常用库速查、环境变量与外部参考资料 |

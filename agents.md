@@ -28,6 +28,7 @@ cuda-programming/
 │   ├── async.rst              # 异步执行与并发（stream/event/graph）
 │   ├── performance.rst        # 性能分析与优化
 │   ├── libraries.rst          # 常用库实战（cuBLAS/CUB/Thrust/CUTLASS）
+│   ├── capstone.rst           # 综合实战：softmax 优化全过程
 │   ├── multi_gpu.rst          # 多卡编程（拓扑/P2P/NCCL）
 │   ├── advanced.rst           # 贴近硬件：PTX、内联汇编、Tensor Core
 │   ├── appendix.rst           # 附录（速查与外部资料）
@@ -35,7 +36,7 @@ cuda-programming/
 │   └── _static/               # custom.css 与 mermaid 图（*.mmd）
 ├── examples/                  # 可编译运行的示例，唯一代码来源
 │   ├── common.cuh             # CUDA_CHECK / CUDA_CHECK_LAST 等公共宏
-│   ├── 01_hello.cu … 25_malloc_async.cu
+│   ├── 01_hello.cu … 28_softmax_vec.cu
 │   ├── driver_kernel.cu       # 只编成 cubin，供 12_driver_api 加载
 │   └── Makefile               # nvcc 构建规则，产物在 examples/bin/
 ├── Makefile                   # 文档构建与质量门禁

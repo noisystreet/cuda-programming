@@ -97,6 +97,15 @@
    * - ``25_malloc_async.cu``
      - ``cudaMallocAsync`` 内存池的分配开销
      - :doc:`memory_management`
+   * - ``26_softmax_basic.cu``
+     - softmax：一行一线程 vs 一行一 block
+     - :doc:`capstone`
+   * - ``27_softmax_online.cu``
+     - softmax：把两遍统计合并成一遍（online）
+     - :doc:`capstone`
+   * - ``28_softmax_vec.cu``
+     - softmax：``float4`` 向量化 + warp 级归约
+     - :doc:`capstone`
 
 另外 ``driver_kernel.cu`` 只编成 cubin，供 ``12_driver_api`` 在运行时加载，本身不是独立示例。
 
