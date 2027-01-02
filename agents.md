@@ -82,6 +82,7 @@ python3 web/build_all.py --only cuda-programming
 ## 写作规范
 
 - 中文正文，专有名词（CUDA、NVCC、warp、bank conflict、`fmaf` 等）保留原文；中英文之间加空格。
+- 示例按 C++20 编写，输出统一用 `std::cout << std::format(...)`（`examples/Makefile` 已设 `-std=c++20`），不要用 `printf` 家族；唯一例外是 kernel 内的设备侧输出，那里只能用 CUDA 自带的 `printf`。文档里手写的片段与示例保持一致。
 - 大量使用 ``双反引号`` 标记 API、类型、编译选项、文件名。
 - 性能数字必须标注测量条件（GPU 型号、数据规模、是否含传输），并说明绝对值会随 GPU 状态浮动、比值更稳定。
 - 涉及"为什么"的地方给机制解释而非结论堆砌；容易踩坑处用 `.. note::` / `.. tip::`，背景与延伸阅读用 `.. seealso::`。

@@ -79,7 +79,7 @@ page-locked 主机内存
 .. literalinclude:: ../examples/24_unified_memory.cu
    :language: cuda
    :start-at: // 1. 首次让 GPU 读
-   :end-before: std::printf("gpu read, 含页错误迁移
+   :end-before: std::cout << std::format("gpu read, 含页错误迁移
 
 本机（RTX 4060 Laptop，256 MB，grid = SM 数 × 16）实测：
 
@@ -131,7 +131,7 @@ page-locked 主机内存
 .. literalinclude:: ../examples/25_malloc_async.cu
    :language: cuda
    :start-at: // 1. cudaMalloc / cudaFree
-   :end-before: std::printf("cudaMalloc+cudaFree
+   :end-before: std::cout << std::format("cudaMalloc+cudaFree
 
 本机实测：``cudaMalloc`` + ``cudaFree`` 约 92.6 µs/轮，``cudaMallocAsync`` + ``cudaFreeAsync`` 约 0.64 µs/轮，约 145 倍。倍数会随分配大小和驱动版本变化，但"差两个数量级"这个结论很稳定。
 

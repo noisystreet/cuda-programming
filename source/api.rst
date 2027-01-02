@@ -337,16 +337,19 @@ CUDA runtime API 通过返回值报告错误，但 kernel launch 是异步的，
 
 .. code-block:: c++
 
-    #include <cstdio>
     #include <cstdlib>
+    #include <format>
+    #include <iostream>
+
     #include <cuda_runtime.h>
 
     #define CUDA_CHECK(call)                                                    \
         do {                                                                    \
             cudaError_t err = (call);                                           \
             if (err != cudaSuccess) {                                           \
-                std::fprintf(stderr, "CUDA error at %s:%d: %s\n", __FILE__,     \
-                             __LINE__, cudaGetErrorString(err));                \
+                std::cerr << std::format("CUDA error at {}:{}: {}\n",           \
+                                         __FILE__, __LINE__,                    \
+                                         cudaGetErrorString(err));              \
                 std::exit(EXIT_FAILURE);                                        \
             }                                                                   \
         } while (0)

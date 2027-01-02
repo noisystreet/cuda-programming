@@ -9,6 +9,8 @@
     make -C examples run    # 依次运行全部示例
     make -C examples clean  # 清理编译产物
 
+示例统一按 C++20 编写，输出用 ``std::cout << std::format(...)`` 而不是 ``printf`` ，格式串里的占位符是 ``{}`` （如 ``{:8.3f}`` 表示宽度 8、保留 3 位小数），参数类型由编译器检查，写错直接编译失败。唯一的例外是 kernel 内部：设备侧没有 ``std::format`` 和 ``std::cout`` ，那里仍然用 CUDA 自带的 ``printf`` （见 ``01_hello.cu`` ）。
+
 示例一览
 ------------
 

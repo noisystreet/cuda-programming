@@ -117,10 +117,12 @@ SM（Streaming Multiprocessor，流多处理器）是 GPU 上独立的调度与�
 
     cudaDeviceProp prop{};
     cudaGetDeviceProperties(&prop, 0);
-    std::printf("SM count: %d, threads per SM: %d\n", prop.multiProcessorCount,
-                prop.maxThreadsPerMultiProcessor);
-    std::printf("registers per SM: %d, shared per SM: %zu\n",
-                prop.regsPerMultiprocessor, prop.sharedMemPerMultiprocessor);
+    std::cout << std::format("SM count: {}, threads per SM: {}\n",
+                             prop.multiProcessorCount,
+                             prop.maxThreadsPerMultiProcessor);
+    std::cout << std::format("registers per SM: {}, shared per SM: {}\n",
+                             prop.regsPerMultiprocessor,
+                             prop.sharedMemPerMultiprocessor);
 
 内存层次
 ````````````````````````````````````````````````
