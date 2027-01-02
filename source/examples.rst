@@ -12,21 +12,19 @@
 数组相加
 ------------
 
-向量加法演示最基本的线程索引计算、边界检查和主机/设备间数据传输。核心 kernel 如下，完整代码见 ``examples/02_vector_add.cu``：
+向量加法演示最基本的线程索引计算、边界检查和主机/设备间数据传输。完整代码见 ``examples/02_vector_add.cu``，核心 kernel 只做一件事：算出全局线程号，越界就退出。
 
-.. code-block:: cuda
+.. literalinclude:: ../examples/02_vector_add.cu
+   :language: cuda
+   :start-at: __global__ void vec_add
+   :end-before: int main()
 
-    __global__ void vec_add(const float* a, const float* b, float* c, int n) {
-        int idx = blockIdx.x * blockDim.x + threadIdx.x;
-        if (idx < n) {
-            c[idx] = a[idx] + b[idx];
-        }
-    }
+主机侧按元素总数向上取整算出 block 数，再启动 kernel：
 
-    // 启动时按元素总数向上取整计算 block 数量
-    const int block = 256;
-    const int grid = (n + block - 1) / block;
-    vec_add<<<grid, block>>>(d_a, d_b, d_c, n);
+.. literalinclude:: ../examples/02_vector_add.cu
+   :language: cuda
+   :start-at: const int block = 256;
+   :end-before: CUDA_CHECK_LAST();
 
 主机侧调用顺序为：``cudaMalloc`` 分配设备内存 → ``cudaMemcpy`` 拷贝输入 → 启动 kernel → ``cudaDeviceSynchronize`` （或隐式同步的 ``cudaMemcpy`` ）等待完成 → 拷贝结果回主机 → ``cudaFree`` 释放。
 
@@ -39,25 +37,19 @@
 + grid-stride loop：grid 固定为"SM 数 × 每 SM 驻留 block 数"，与数据规模无关
 + grid-stride + ``float4`` ：每个线程一次搬运 16 字节
 
-.. code-block:: cuda
+第二种（grid-stride loop）和第三种（``float4`` 向量化）的 kernel 如下，第一种与前面的 ``vec_add`` 结构相同：
 
-    // grid-stride：stride 是整张 grid 的线程总数
-    const int stride = blockDim.x * gridDim.x;
-    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {
-        y[i] = fmaf(kAlpha, x[i], y[i]);
-    }
+.. literalinclude:: ../examples/13_grid_stride.cu
+   :language: cuda
+   :start-at: // 2. grid-stride loop
+   :end-before: // 3. 在 grid-stride
 
-    // 向量化：x、y 已按 float4 解释，n4 = n / 4
-    const int stride4 = blockDim.x * gridDim.x;
-    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n4; i += stride4) {
-        float4 xv = x[i];
-        float4 yv = y[i];
-        yv.x = fmaf(kAlpha, xv.x, yv.x);
-        yv.y = fmaf(kAlpha, xv.y, yv.y);
-        yv.z = fmaf(kAlpha, xv.z, yv.z);
-        yv.w = fmaf(kAlpha, xv.w, yv.w);
-        y[i] = yv;
-    }
+向量化版本把"每个线程处理一个 float"换成"每次搬运 4 个 float"，循环结构与 grid-stride 完全一致：
+
+.. literalinclude:: ../examples/13_grid_stride.cu
+   :language: cuda
+   :start-at: // 3. 在 grid-stride
+   :end-before: // 对同一份输入依次跑多次
 
 程序会打印每种写法的 grid、耗时和带宽（``12 * n / 耗时``，因为每个元素读 x、读 y、写 y）。grid 一栏能直接看出 65536 与 144 的差别；最后一行的 ``verify float4: PASS`` 校验向量化版本的结果。在 RTX 4060 Laptop 上实测，三种写法的带宽分别约为 197 / 201 / 206 GB/s —— 都只有显存带宽峰值（272 GB/s）的七成多，说明这个 kernel 已经被带宽卡住，换写法只能在几个百分点上打转。
 
@@ -70,40 +62,12 @@
 矩阵乘法
 ------------
 
-朴素实现让每个线程计算输出矩阵的一个元素，但重复从全局内存读取 A 和 B。分块（tiling）实现让一个 block 协作把数据分块加载到 shared memory，再在片上复用，示例见 ``examples/06_matmul_tiled.cu``：
+朴素实现让每个线程计算输出矩阵的一个元素，但重复从全局内存读取 A 和 B。分块（tiling）实现让一个 block 协作把数据分块加载到 shared memory，再在片上复用，示例见 ``examples/06_matmul_tiled.cu``，分块尺寸 ``TILE`` 取 16：
 
-.. code-block:: cuda
-
-    constexpr int TILE = 16;
-
-    __global__ void matmul_tiled(const float* a, const float* b, float* c,
-                                 int m, int n, int k) {
-        __shared__ float as[TILE][TILE];
-        __shared__ float bs[TILE][TILE];
-
-        int row = blockIdx.y * TILE + threadIdx.y;
-        int col = blockIdx.x * TILE + threadIdx.x;
-        float sum = 0.0f;
-
-        for (int tile_k = 0; tile_k < k; tile_k += TILE) {
-            int a_col = tile_k + threadIdx.x;
-            int b_row = tile_k + threadIdx.y;
-            as[threadIdx.y][threadIdx.x] =
-                (row < m && a_col < k) ? a[row * k + a_col] : 0.0f;
-            bs[threadIdx.y][threadIdx.x] =
-                (b_row < k && col < n) ? b[b_row * n + col] : 0.0f;
-            __syncthreads();
-
-            for (int t = 0; t < TILE; ++t) {
-                sum += as[threadIdx.y][t] * bs[t][threadIdx.x];
-            }
-            __syncthreads();
-        }
-
-        if (row < m && col < n) {
-            c[row * n + col] = sum;
-        }
-    }
+.. literalinclude:: ../examples/06_matmul_tiled.cu
+   :language: cuda
+   :start-at: __global__ void matmul_tiled
+   :end-before: int main()
 
 注意每次迭代末尾的 ``__syncthreads()`` 不能省略，否则下一轮加载会覆盖其他线程尚未读完的 shared memory 数据。在 RTX 4060 上以 512×512×512 测试，该实现相对朴素实现约有明显加速；Tensor Core 实现见 :doc:`advanced`。
 
@@ -118,36 +82,21 @@
 
 每个 block 先把数据读进 shared memory，再按一半的步长两两相加，每轮之间 ``__syncthreads()``：
 
-.. code-block:: cuda
-
-    __shared__ float sdata[kBlock];
-    sdata[tid] = (idx < n) ? in[idx] : 0.0f;
-    __syncthreads();
-
-    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {
-        if (tid < stride) {
-            sdata[tid] += sdata[tid + stride];
-        }
-        __syncthreads();
-    }
+.. literalinclude:: ../examples/09_reduction.cu
+   :language: cuda
+   :start-at: // 经典写法
+   :end-before: // 更快的写法
 
 把步长从 ``blockDim.x / 2`` 开始递减，而不是从 1 开始递增，是为了让活跃线程在头几轮就集中在同一批 warp 上，减少空转的 warp 数。
 
 **2. warp shuffle 归约**
 
-一个 block 有 8 个 warp，前 5 轮归约完全可以留在寄存器里做，用 ``__shfl_down_sync`` 直接把相邻 lane 的值取过来：
+一个 block 有 8 个 warp，前 5 轮归约完全可以留在寄存器里做，用 ``__shfl_down_sync`` 直接把相邻 lane 的值取过来，最后只让第一个 warp 把 8 个部分和再归约一次：
 
-.. code-block:: cuda
-
-    float v = (idx < n) ? in[idx] : 0.0f;
-    for (int offset = 16; offset > 0; offset >>= 1) {
-        v += __shfl_down_sync(0xffffffffu, v, offset);
-    }
-    if ((tid & 31) == 0) {
-        warp_sums[tid >> 5] = v;   // 每个 warp 只剩 lane 0 有值
-    }
-    __syncthreads();
-    // 再让第一个 warp 把 8 个部分和归约一次
+.. literalinclude:: ../examples/09_reduction.cu
+   :language: cuda
+   :start-at: // 更快的写法
+   :end-before: // 收尾：
 
 这种做法省掉了 shared memory 往返和 5 次 ``__syncthreads()``，是现在的主流写法。
 
@@ -184,26 +133,10 @@
 
 上面的两段式归约需要两次 launch 和一次全局同步。``examples/14_memory_fence.cu`` 换了个思路：让"最后一个写完的 block"顺手把收尾做掉，一次 launch 完成整个归约。核心是用 ``__threadfence()`` + ``atomicInc`` 判断自己是不是最后一个：
 
-.. code-block:: cuda
-
-    __device__ unsigned int g_retired = 0;   // 已写完部分和的 block 数
-
-    // ...
-    if (threadIdx.x == 0) {
-        partial[blockIdx.x] = v;
-        __threadfence();                       // 先让部分和对其他 block 可见
-        unsigned int ticket = atomicInc(&g_retired, gridDim.x - 1);
-        am_last = (ticket == gridDim.x - 1);   // 领到最后一个号
-    }
-    __syncthreads();                           // 把 am_last 广播给整个 block
-
-    if (am_last) {
-        float sum = 0.0f;
-        for (int i = threadIdx.x; i < gridDim.x; i += blockDim.x) {
-            sum += partial[i];
-        }
-        // ... 再归约一次并写回 out[0] ...
-    }
+.. literalinclude:: ../examples/14_memory_fence.cu
+   :language: cuda
+   :start-at: // 单段式：
+   :end-before: // 对同一份输入依次跑多次
 
 三个关键点：
 
@@ -243,7 +176,7 @@
 
 原子操作保证对同一地址的读-改-写在所有线程之间不可分割。CUDA 提供 ``atomicAdd`` 、 ``atomicSub`` 、 ``atomicExch`` 、 ``atomicMin`` 、 ``atomicMax`` 、 ``atomicCAS`` 等，整型和 ``float`` 都支持，返回值是操作前的旧值。
 
-``atomicCAS`` 是实现自定义原子的基础，例如用位运算实现没有现成接口的原子操作：
+``atomicCAS`` 是实现自定义原子的基础，例如用位运算实现没有现成接口的原子操作（下面只是示意片段，示例目录里没有对应文件）：
 
 .. code-block:: cuda
 
@@ -263,17 +196,12 @@
 + 全局直方图：每个线程直接 ``atomicAdd(&hist[bin], 1)``
 + shared 私有直方图：每 block 先在 shared memory 里累计，最后只对全局做 256 次原子加
 
-.. code-block:: cuda
+第二种写法的 kernel 如下：
 
-    __shared__ int local[kBins];
-    // ... 初始化为 0 并 __syncthreads() ...
-    atomicAdd(&local[in[idx] % kBins], 1);   // 冲突被限制在 block 内
-    __syncthreads();
-    for (int i = threadIdx.x; i < kBins; i += blockDim.x) {
-        if (local[i] != 0) {
-            atomicAdd(&hist[i], local[i]);   // 每个 block 只提交一次
-        }
-    }
+.. literalinclude:: ../examples/10_atomics.cu
+   :language: cuda
+   :start-at: // 先用 shared memory 做每个 block
+   :end-before: template <typename Launch>
 
 实测结果（两种写法结果一致，比值稳定在 6 倍左右）：
 
@@ -302,23 +230,12 @@ warp 级原语
 + ``__ffs`` 从掩码中取最低位的 lane 号，作为这一组的 leader
 + ``__popc`` 数出这一组有多少 lane，由 leader 一次性提交
 
-.. code-block:: cuda
+聚合的实现如下，四个原语各司其职：
 
-    for (int base = blockIdx.x * blockDim.x; base < n; base += stride) {
-        int i = base + threadIdx.x;
-        bool valid = i < n;
-        unsigned int mask = __ballot_sync(0xffffffffu, valid);
-        int bin = valid ? (in[i] & (kBins - 1)) : -1;
-
-        unsigned int peers = 0;
-        if (valid) {
-            peers = __match_any_sync(mask, bin);
-        }
-        int leader = __ffs(peers) - 1;
-        if ((threadIdx.x & 31) == leader) {
-            atomicAdd(&hist[bin], __popc(peers));   // 32 次原子加压成 1 次
-        }
-    }
+.. literalinclude:: ../examples/15_warp_primitives.cu
+   :language: cuda
+   :start-at: // 先用 __match_any_sync
+   :end-before: // 用 __shfl_up_sync
 
 效果是把"每个线程一次原子加"压缩成"每个 warp 每个 bin 一次原子加"，冲突越集中在少数 bin 上收益越大。示例把 bin 数取成 8，让同一个 warp 里大量 lane 命中同一个 bin，然后和朴素写法并排计时，并逐 bin 校验结果。RTX 4060 Laptop 上 16M 元素实测：朴素写法约 1.88 ms，warp 聚合约 0.50 ms，约 3.8 倍。
 
@@ -328,16 +245,10 @@ warp 级原语
 
 同一个文件里还有一个 ``__shfl_up_sync`` 的前缀和示例：每个 lane 从左边相邻 lane 取值累加，经过 5 轮就能得到 warp 内的完整前缀和，全程不碰 shared memory：
 
-.. code-block:: cuda
-
-    int v = in[i];
-    for (int offset = 1; offset < 32; offset <<= 1) {
-        int nv = __shfl_up_sync(0xffffffffu, v, offset);
-        if ((threadIdx.x & 31) >= offset) {
-            v += nv;
-        }
-    }
-    out[i] = v;   // 每个 lane 拿到本 warp 内到自己的累计值
+.. literalinclude:: ../examples/15_warp_primitives.cu
+   :language: cuda
+   :start-at: // 用 __shfl_up_sync
+   :end-before: template <typename Launch>
 
 两点约束：
 
@@ -349,28 +260,14 @@ warp 级原语
 event
 ------------
 
-CUDA event 可以用于同步（CPU/GPU、流之间），也可以用来统计 GPU 上某个任务或代码段的运行时间。它记录在 stream 上，属于异步操作，必须等待事件完成后才能读取时间：
+CUDA event 可以用于同步（CPU/GPU、流之间），也可以用来统计 GPU 上某个任务或代码段的运行时间。它记录在 stream 上，属于异步操作，必须等待事件完成后才能读取时间。``examples/03_event_timing.cu`` 先预热一次，再循环 20 次取平均：
 
-.. code-block:: cuda
+.. literalinclude:: ../examples/03_event_timing.cu
+   :language: cuda
+   :start-at: cudaEvent_t start;
+   :end-before: CUDA_CHECK(cudaFree(d_x));
 
-    cudaEvent_t start, stop;
-    cudaEventCreate(&start);
-    cudaEventCreate(&stop);
-
-    cudaEventRecord(start);
-    kernel<<<grid, block>>>(...);
-    cudaEventRecord(stop);
-
-    // 等待 stop 事件完成，再统计 start 到 stop 之间的耗时
-    cudaEventSynchronize(stop);
-
-    float milliseconds = 0.0f;
-    cudaEventElapsedTime(&milliseconds, start, stop);
-
-    cudaEventDestroy(start);
-    cudaEventDestroy(stop);
-
-计时前通常先执行一次预热，避免首次 launch 和缓存未命中影响结果；统计较短 kernel 时可以循环多次后取平均值。完整示例见 ``examples/03_event_timing.cu``。
+计时前通常先执行一次预热，避免首次 launch 和缓存未命中影响结果；统计较短 kernel 时可以循环多次后取平均值。
 
 参考：https://www.bbsmax.com/A/mo5k6k1LJw/
 
@@ -398,30 +295,10 @@ CUDA stream 用来管理执行单元的并发操作：同一个 stream 内的操
 
 示例：把数据分成四块，在四个 stream 中分别执行 H2D 拷贝、kernel 计算和 D2H 拷贝。主机端缓冲区需要使用 ``cudaMallocHost`` 分配 page-locked 内存，异步拷贝才能真正与计算重叠：
 
-.. code-block:: cuda
-
-    cudaStream_t streams[4];
-    for (int i = 0; i < 4; ++i) {
-        cudaStreamCreate(&streams[i]);
-    }
-
-    for (int i = 0; i < 4; ++i) {
-        size_t offset = static_cast<size_t>(i) * chunk;
-        cudaMemcpyAsync(d_in + offset, h_in + offset, chunk_bytes,
-                        cudaMemcpyHostToDevice, streams[i]);
-        scale_kernel<<<grid, block, 0, streams[i]>>>(d_in + offset,
-                                                     d_out + offset, chunk);
-        cudaMemcpyAsync(h_out + offset, d_out + offset, chunk_bytes,
-                        cudaMemcpyDeviceToHost, streams[i]);
-    }
-
-    // 等待所有 stream 完成后再读取主机结果
-    for (int i = 0; i < 4; ++i) {
-        cudaStreamSynchronize(streams[i]);
-        cudaStreamDestroy(streams[i]);
-    }
-
-完整可运行示例见 ``examples/04_streams_pipeline.cu``。
+.. literalinclude:: ../examples/04_streams_pipeline.cu
+   :language: cuda
+   :start-at: cudaStream_t streams[num_streams];
+   :end-before: bool ok = true;
 
 在 CUDA 7 之前，没有显式指定流会隐式使用一个空流（默认流），它要同步设备上的所有操作。一个设备会产生一个空流：其它流的工作完成之后空流的工作才能开始，空流工作完成后其它流才能开始。CUDA 7 增加了特性，可以选择每个主机线程使用独立的空流，避免原来默认流的隐式同步：
 
@@ -446,7 +323,7 @@ CUDA stream 用来管理执行单元的并发操作：同一个 stream 内的操
 CUDA intrinsics
 ---------------
 
-CUDA intrinsics 可以方便地实现一些常用操作，如 fp16/bf16 类型的数学函数、SIMD 指令（如 ``__hadd2``、``__hfma2``）等。例如对 ``__half2`` 做逐元素加法：
+CUDA intrinsics 可以方便地实现一些常用操作，如 fp16/bf16 类型的数学函数、SIMD 指令（如 ``__hadd2``、``__hfma2``）等。例如对 ``__half2`` 做逐元素加法（下面只是示意片段，示例目录里没有对应文件）：
 
 .. code-block:: cuda
 
