@@ -655,3 +655,10 @@ NVCC
 参考文档：
 
 + https://docs.nvidia.com/cuda/cuda-compiler-driver-nvcc/
+
+下一步
+----------
+
+这一章是"查"的章节，不是"读"的章节：把设备、内存、流三节过一遍，就够看懂后面所有示例的主机侧代码。
+
+下一步读 :doc:`examples` ：三个由浅入深的完整程序，每一个都会把这里讲过的分配、拷贝、启动、校验串起来跑一遍。真正把 API 用到极致（内存池、统一内存、跨流依赖）的写法在后面：显存管理见 :doc:`memory_management` ，异步执行与 CUDA Graph 见 :doc:`async` 。

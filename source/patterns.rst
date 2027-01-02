@@ -250,4 +250,4 @@ CUDA intrinsics 可以方便地实现一些常用操作，如 fp16/bf16 类型�
 下一步
 ----------
 
-本章关心的是"算子怎么组织线程"，对内存空间、同步原语在 API 层面到底提供了什么只做了最低限度的交代。下一步读 :doc:`api` ：``__shared__`` / ``__constant__`` 的声明方式、动态 shared memory 的启动参数、同步原语的接口，以及 NVCC 的相关编译选项都收在那里；``__threadfence()`` 这类只能在内存模型里讲清楚的语义，再到 :doc:`memory_model` 里补齐。
+本章关心的是"算子怎么组织线程"，对内存空间、同步原语在语义层面到底保证什么只做了最低限度的交代。接口怎么声明、怎么编译，回查 :doc:`api` （``__shared__`` / ``__constant__`` 的写法、动态 shared memory 的启动参数、NVCC 的架构选项都在那里）；语义保证到哪里，要看 :doc:`memory_model` ：``__syncthreads()`` 的确切作用域、``__threadfence()`` 与内存序、自旋等待为什么会死锁。再往后读 :doc:`memory_management` ，讲显存的五种分配方式与统一内存。

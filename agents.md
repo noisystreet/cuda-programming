@@ -20,9 +20,9 @@ cuda-programming/
 │   ├── index.rst              # 根文档（toctree 入口，章节顺序即阅读顺序）
 │   ├── intro.rst              # 简介与环境配置
 │   ├── basics.rst             # 执行模型与基础概念
+│   ├── api.rst                # API 与 NVCC 编译选项
 │   ├── examples.rst           # 入门示例（向量加法、带宽、launch 开销）
 │   ├── patterns.rst           # 并行模式（分块、归约、原子、warp 原语）
-│   ├── api.rst                # API 与 NVCC 编译选项
 │   ├── memory_management.rst  # 内存管理进阶（pinned/UM/池/VMM）
 │   ├── memory_model.rst       # 内存模型与同步原语
 │   ├── async.rst              # 异步执行与并发（stream/event/graph）

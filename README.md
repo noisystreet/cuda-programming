@@ -10,9 +10,9 @@ CUDA 开发环境、执行模型、API、NVCC、内存管理、异步执行与�
 |------|------|
 | `source/intro.rst` | 简介、CUDA 软件栈、Linux/Windows 环境配置与验证 |
 | `source/basics.rst` | GPU 硬件结构（SM/内存层次）、执行模型（grid/block/warp）、线程索引与 occupancy |
+| `source/api.rst` | Runtime/Driver API、内存/事件/流/错误处理 API、NVCC 编译选项与产物 |
 | `source/examples.rst` | 入门示例：向量加法、访存带宽与向量化、launch 开销 |
 | `source/patterns.rst` | 并行模式：分块矩阵乘、归约、跨块同步、原子操作、warp 级原语 |
-| `source/api.rst` | Runtime/Driver API、内存/事件/流/错误处理 API、NVCC 编译选项与产物 |
 | `source/memory_management.rst` | 内存管理进阶：pinned 内存、统一内存、内存池、VMM、对齐与 OOM |
 | `source/memory_model.rst` | 内存层级、一致性模型、`__syncthreads`/fence、warp 原语 |
 | `source/async.rst` | 隐式同步点、stream 语义、event、流优先级、多流流水线、CUDA Graph |
