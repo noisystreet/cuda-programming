@@ -12,6 +12,9 @@ MODULE := bin/driver_kernel.cubin
 # 只有 driver API 示例需要显式链接 libcuda
 bin/12_driver_api: LDLIBS += -lcuda
 
+# cuBLAS 示例需要链接 libcublas
+bin/22_cublas_gemm: LDLIBS += -lcublas
+
 .PHONY: all run clean
 
 all: $(BINS) $(MODULE)
