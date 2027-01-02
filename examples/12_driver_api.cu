@@ -1,8 +1,10 @@
 // driver API：显式管理 context / module / function，并在运行时加载 kernel 模块
 // 编译运行: make -C examples
 //           ./examples/bin/12_driver_api examples/bin/driver_kernel.cubin
-#include <cstdio>
 #include <cstdlib>
+#include <format>
+#include <iostream>
+
 #include <cuda.h>
 
 #include <vector>
@@ -13,8 +15,8 @@
         if (res__ != CUDA_SUCCESS) {                                           \
             const char* msg__ = nullptr;                                       \
             cuGetErrorString(res__, &msg__);                                   \
-            std::fprintf(stderr, "driver error at %s:%d: %s\n", __FILE__,      \
-                         __LINE__, msg__ ? msg__ : "unknown");                 \
+            std::cerr << std::format("driver error at {}:{}: {}\n", __FILE__,  \
+                                     __LINE__, msg__ ? msg__ : "unknown");     \
             std::exit(EXIT_FAILURE);                                           \
         }                                                                      \
     } while (0)
@@ -34,7 +36,7 @@ int main(int argc, char** argv) {
 
     char name[128] = {};
     CU_CHECK(cuDeviceGetName(name, sizeof(name), dev));
-    std::printf("Device: %s\n", name);
+    std::cout << std::format("Device: {}\n", name);
 
     // 加载模块：cubin 是当前架构的 SASS，驱动直接装进去；
     // 也可以传 .ptx，由驱动做 JIT，但要求驱动版本不低于编译它的 toolkit。
@@ -70,7 +72,8 @@ int main(int argc, char** argv) {
             break;
         }
     }
-    std::printf("scale kernel: %s (n=%d)\n", ok ? "PASS" : "FAIL", n);
+    std::cout << std::format("scale kernel: {} (n={})\n", ok ? "PASS" : "FAIL",
+                             n);
 
     CU_CHECK(cuMemFree(d_ptr));
     CU_CHECK(cuModuleUnload(mod));

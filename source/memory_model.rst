@@ -109,6 +109,15 @@ CUDA 提供三个粒度的栅栏：
 + ``acquire`` / ``release`` ：最常用的一对，用于"消费者读 flag、生产者写 flag"
 + ``seq_cst`` ：默认最强，代价也最高，只有在确实需要全局单一顺序时才用
 
+.. admonition:: 内存序是借来的
+   :class: aside
+
+   C++11（2011 年）第一次把内存模型写进语言标准：``std::atomic`` 与 ``memory_order_acquire`` 这些概念从此有了精确定义。GPU 这边晚了将近十年——在此之前，CUDA 能给程序员的东西只有默认 relaxed 的原子函数和三档 ``__threadfence()`` ，要表达"先写数据、再置标志"，只能手工插 fence，然后在注释里写清楚自己在保证什么。
+
+   把这些概念搬上 GPU 的是 libcu++：它从 CUDA 11（2020 年）起随 Toolkit 一起发布，头文件是 ``<cuda/atomic>`` ，接口刻意与 ``std::atomic`` 保持一致，只多了一层线程作用域（block、device、system）来对应 GPU 的层级。写过 C++ 并发的人几乎不用重新学。
+
+   代价是作用域必须写对。``thread_scope_device`` 的 release 只对同一块 GPU 上的线程有效，主机线程不会因此看到顺序，反过来也一样。这正是本章开头强调"可见性"与"顺序"要分开看的原因。
+
 跨 block 同步的两个实用模式
 ------------------------------
 
@@ -119,7 +128,7 @@ CUDA 提供三个粒度的栅栏：
 last-block 收尾（示例 14）
 ````````````````````````````````````````````````
 
-归约需要把每个 block 的部分和再汇总一次。常见做法是起第二个 kernel（见 :doc:`examples` 的归约一节），多一次 launch 和一次全局同步。更紧凑的做法是让"最后一个写完的 block"顺手把收尾做掉：
+归约需要把每个 block 的部分和再汇总一次。常见做法是起第二个 kernel（见 :doc:`patterns` 的归约一节），多一次 launch 和一次全局同步。更紧凑的做法是让"最后一个写完的 block"顺手把收尾做掉：
 
 .. code-block:: cuda
 
@@ -302,6 +311,15 @@ warp 内的 32 个 lane 共享一个指令流，因此可以低成本地交换�
         }
     }
     out[i] = v;      // 每个 lane 得到本 warp 内到自己的累计值
+
+.. admonition:: lockstep 时代的终结
+   :class: aside
+
+   Volta 之前，同一个 warp 的 32 个 lane 共用一套程序计数器和调用栈，硬件按 lockstep 推进：只要没有分歧，第 n 条指令一定是 32 个 lane 一起执行。不少老代码直接吃这个假设——不写同步，靠"我们本来就在同一拍上"在寄存器之间传值，这种写法叫 warp-synchronous programming。
+
+   ``__shfl`` 系列就是 Kepler（2012 年）为此加进来的：把 lane 之间的数据交换做成一条指令，既不必绕 shared memory，也不用操心 bank conflict。今天教科书里的归约和前缀和模板基本从那时定型。
+
+   Volta（2017 年，V100）引入独立线程调度，每个 lane 有了自己的程序计数器，lockstep 假设正式失效。CUDA 9 因此给所有 warp 原语补上 ``_sync`` 后缀并强制传 mask：不是为了啰嗦，而是让"哪些 lane 参与这次交换"重新变成代码里写明的契约。本节那条 mask 规则，就是这次架构变化留下的遗产。
 
 常见反模式
 --------------

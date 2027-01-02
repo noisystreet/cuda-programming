@@ -1,7 +1,9 @@
 #pragma once
 
-#include <cstdio>
 #include <cstdlib>
+#include <format>
+#include <iostream>
+
 #include <cuda_runtime.h>
 
 // 统一检查 CUDA runtime API 返回值
@@ -9,8 +11,8 @@
     do {                                                                       \
         cudaError_t err__ = (call);                                            \
         if (err__ != cudaSuccess) {                                            \
-            std::fprintf(stderr, "CUDA error at %s:%d: %s\n", __FILE__,        \
-                         __LINE__, cudaGetErrorString(err__));                 \
+            std::cerr << std::format("CUDA error at {}:{}: {}\n", __FILE__,    \
+                                     __LINE__, cudaGetErrorString(err__));     \
             std::exit(EXIT_FAILURE);                                           \
         }                                                                      \
     } while (0)

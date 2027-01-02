@@ -122,9 +122,10 @@ int main() {
     }
     bool ok = max_diff < 1e-3f;
 
-    std::printf("MatMul %dx%dx%d: %s (max diff %.6f)\n", m, n, k,
-                ok ? "PASS" : "FAIL", max_diff);
-    std::printf("  naive: %.3f ms\n  tiled: %.3f ms\n", naive_ms, tiled_ms);
+    std::cout << std::format("MatMul {}x{}x{}: {} (max diff {:.6f})\n", m, n, k,
+                             ok ? "PASS" : "FAIL", max_diff);
+    std::cout << std::format("  naive: {:.3f} ms\n  tiled: {:.3f} ms\n",
+                             naive_ms, tiled_ms);
 
     CUDA_CHECK(cudaEventDestroy(start));
     CUDA_CHECK(cudaEventDestroy(stop));

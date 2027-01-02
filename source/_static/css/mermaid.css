@@ -1,0 +1,25 @@
+/* Mermaid 图：按容器宽度等比缩放并居中，避免小图被拉满整栏 */
+.rst-content .mermaid svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+}
+
+/* 节点少的竖向层级图（如 CUDA 软件栈）单独限宽，避免整栏拉伸 */
+.rst-content .mermaid-narrow {
+    max-width: 460px;
+    margin: 1.2em auto;
+}
+
+.rst-content .mermaid-narrow .mermaid {
+    max-width: 460px !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+}
+
+/* 图画在 pre.mermaid 里，宽度取容器的 100%，窄屏时等比缩小而不是溢出 */
+.rst-content .mermaid-narrow .mermaid svg {
+    max-width: 100% !important;
+    height: auto !important;
+}

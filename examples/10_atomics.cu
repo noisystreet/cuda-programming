@@ -88,8 +88,8 @@ int main() {
         CUDA_CHECK_LAST();
         CUDA_CHECK(cudaMemcpy(got.data(), d_hist, kBins * sizeof(int),
                               cudaMemcpyDeviceToHost));
-        std::printf("%-8s %8.3f ms  %s\n", name, ms,
-                    got == h_ref ? "PASS" : "FAIL");
+        std::cout << std::format("{:<8} {:8.3f} ms  {}\n", name, ms,
+                                 got == h_ref ? "PASS" : "FAIL");
     };
 
     const float global_ms = time_ms([&] {
@@ -104,7 +104,7 @@ int main() {
     });
     run("shared", hist_shared, shared_ms);
 
-    std::printf("speedup: %.2fx\n", global_ms / shared_ms);
+    std::cout << std::format("speedup: {:.2f}x\n", global_ms / shared_ms);
 
     CUDA_CHECK(cudaFree(d_in));
     CUDA_CHECK(cudaFree(d_hist));

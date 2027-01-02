@@ -64,6 +64,15 @@ cuDNN 文档：
 + https://developer.nvidia.com/blog/cuda-graphs/
 + https://nvidia.github.io/cudnn-frontend/
 
+.. admonition:: cuDNN 出现之前
+   :class: aside
+
+   cuDNN 在 2014 年发布，是 NVIDIA 第一个专为深度学习做的库，在此之前卷积这类算子要靠各框架各写一份实现。它把卷积抽象成"描述符 + 执行计划"：用户给出张量形状、布局、数据类型，库负责挑一个实现——本页那些 descriptor、engine、heuristics 概念的由来就在这里。后面 Graph API 做的事只是把这一步做得更细，把融合也纳入选择范围。
+
+   它的位置很关键：2016 年 PyTorch 发布时，卷积、RNN、attention 这些算子基本都直接落在 cuDNN 上（矩阵乘走 cuBLAS、多卡通信走 NCCL）。所以"框架换个版本就变快"的现象里，有一部分其实是 cuDNN 换了自己内部的实现。
+
+   部署侧是另一条线：TensorRT 面向推理做图优化与低精度量化，把训练期的通用性换成推理期的确定性。理解这条分工——训练靠 cuDNN、推理靠 TensorRT——比记住某个 API 的参数更有用。
+
 cuBLAS
 ````````````````````````````````````````````````````````````````
 
@@ -99,9 +108,38 @@ cuBLAS
 cuSparse
 ````````````````````````````````````````````````````````````````
 
-cuSPARSE 是稀疏矩阵线性代数库，支持 COO、CSR、CSC、BSR 等稀疏存储格式，提供 SpMV、SpMM、SpGEMM、稀疏三角求解等操作。典型流程：``cusparseCreate`` 创建 handle → 创建稀疏矩阵描述符并设置格式、维度和指针 → 准备索引和值数组 → 调用具体算子 → 释放资源。
+cuSPARSE 负责"矩阵里大部分是零"的那一类线性代数：SpMV、SpMM、SpGEMM、稀疏三角求解、格式转换。典型流程：``cusparseCreate`` 创建 handle → 创建稀疏矩阵描述符并设置格式、维度和指针 → 准备 ``values`` / ``colInd`` / ``rowPtr`` 三个数组 → 调用具体算子 → 释放资源。
+
+自己写这类算子的难点不在乘法本身，而在格式与负载：同一份矩阵换一种存储顺序就能差几倍，行长度不均会让一个 warp 里大半 lane 空转，索引宽度的选择还会决定能不能寻址到后面的行。库能替你做的是 kernel 选择，做不到的是替你选格式——所以下面先讲分工，再讲格式。
 
 文档：https://docs.nvidia.com/cuda/cusparse/
+
+什么时候用：与 cuBLAS 的分工
+
++ 先算非零率。九成以上非零时直接用 cuBLAS 的稠密接口，稀疏 kernel 省下的访存抵不过逐行索引与不规则访存的开销
++ 非零率在百分之一以下时，cuSPARSE 的 SpMV 才稳定赢
++ 中间地带（百分之一到百分之十）只能实测，两者常常接近，选实现简单的那个
++ 按形状选算子：稀疏 × 向量 → SpMV；稀疏 × 稠密矩阵 → SpMM；稀疏 × 稀疏 → SpGEMM（后者要调两次，第一次问 workspace）
++ 迭代求解器里 SpMV 会被调用上万次，此时格式与 workspace 复用比任何微优化都重要；只调一次的场合优先算转换成本
++ 需要分解时，稀疏侧走 cuSPARSE 的稀疏三角求解，完整分解（LU / QR / SVD / 特征值）在 cuSOLVER 的稀疏接口里，稠密矩阵的同类操作在 cuSOLVER 的稠密接口里
+
+格式怎么选：这一项比选哪个算子更决定性能
+
++ CSR：行内非零数比较均匀时的默认选择，SpMV 最常用；行长度方差大时慢在最短的那批行上
++ ELL / HYB：每行非零数接近常数时最好，代价是 padding 到最大行长度
++ BSR：非零呈块状（有限元、分块稠密子块），把索引开销摊到整个块上
++ COO：只适合构造阶段，做乘法前一般要转成 CSR
+
+几个坑
+
++ 格式转换本身就是一次完整的读写（``cusparseXcoo2csr`` 、``cusparseXcsr2bsr`` 这类函数）。若这份矩阵只做一次乘法，转换成本可能超过乘法——先算"转换 + 乘法"的总账
++ 索引宽度有 32 位与 64 位两套（``cusparseCreateCsr`` 的 ``csrRowOffsetsType`` / ``csrColIndType`` 参数），传错宽度不报错，只会读到错位的索引
++ 对称、三角结构要用对应接口；把对称矩阵按完整矩阵存两份，等于凭空多一倍流量
++ 非零结构会随时间变化时（图在增删边、网格在自适应加密），每次重建 CSR 的代价往往超过乘法本身：这类场景要么固定结构、只更新 ``values`` ，要么回到分块稠密表示
++ 与 cuBLAS 一样，handle 与 stream 要显式绑定，不绑定就落在默认流上，与自己的多流设计打架
++ SpMV 属于访存受限且访存不规则的一类，实测有效带宽明显低于峰值是正常现象；拿峰值带宽当基准，会把正常实现误判成慢
+
+一个反例：一份九成稠密的矩阵用 CSR 做 SpMV，通常比直接 ``cublasSgemv`` 慢——稀疏格式省的是访存字节，代价是每行都要解引用索引、每次都跳不规则地址。稀疏库的适用面比"矩阵里有零"这个字面条件窄得多。
 
 Thrust
 ````````````````````````````````````````````````````````````````
@@ -112,6 +150,15 @@ Thrust 是一个基于 CUDA 的类似 C++ STL 的库，封装了各种常用的�
 + https://thrust.github.io/
 + https://www.shuzhiduo.com/A/kmzLNoBY5G/
 + https://blog.csdn.net/Megvii_tech/article/details/122053556
+
+.. admonition:: Thrust 的来历与合流
+   :class: aside
+
+   Thrust 起初是开源的独立项目，作者是 Jared Hoberock 与 Nathan Bell，目标是让 GPU 上的并行算法写起来像 STL；后来它被吸收进 CUDA Toolkit，从第三方库变成官方组件。这一步让它在教学和原型阶段几乎零成本可用，也解释了本页链接里为什么既有仓库地址、又有独立的教程站。
+
+   更大的变化发生在它和 CUB 相遇之后。CUB 由 NVIDIA Research 的 Duane Merrill 开发，block 级与 warp 级原语做得比 Thrust 当时的实现更扎实；两边合并底层之后，Thrust 的设备端算法开始直接落在 CUB 上，再连同 libcu++ 一起被组织成 CCCL 维护。
+
+   查资料时值得记住这个关系：先确认 CCCL 的版本，再去看单个库的接口，不然容易照着几年前的示例写。
 
 参考资料
 ----------------------------------------

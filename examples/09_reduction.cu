@@ -136,8 +136,9 @@ int main() {
         CUDA_CHECK(
             cudaMemcpy(&got, d_out, sizeof(float), cudaMemcpyDeviceToHost));
         const double err = std::fabs(got - ref) / ref;
-        std::printf("%-14s %8.3f ms  sum=%.0f  rel.err=%.2e\n", name, ms, got,
-                    err);
+        std::cout << std::format(
+            "{:<14} {:8.3f} ms  sum={:.0f}  rel.err={:.2e}\n", name, ms, got,
+            err);
     };
 
     // shared memory 树形归约
@@ -161,8 +162,10 @@ int main() {
     });
     check("atomic", atomic_ms);
 
-    std::printf("speedup shfl/shared: %.2fx\n", shared_ms / shfl_ms);
-    std::printf("speedup shfl/atomic: %.2fx\n", atomic_ms / shfl_ms);
+    std::cout << std::format("speedup shfl/shared: {:.2f}x\n",
+                             shared_ms / shfl_ms);
+    std::cout << std::format("speedup shfl/atomic: {:.2f}x\n",
+                             atomic_ms / shfl_ms);
 
     CUDA_CHECK(cudaFree(d_in));
     CUDA_CHECK(cudaFree(d_partial));

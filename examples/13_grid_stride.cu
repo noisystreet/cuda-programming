@@ -85,8 +85,8 @@ int main() {
     const int blocks_max = prop.multiProcessorCount * blocks_per_sm;
     const int blocks = std::min(blocks_once, blocks_max);
 
-    std::printf("device: %s, %d SMs, resident blocks: %d\n", prop.name,
-                prop.multiProcessorCount, blocks_max);
+    std::cout << std::format("device: {}, {} SMs, resident blocks: {}\n",
+                             prop.name, prop.multiProcessorCount, blocks_max);
 
     std::vector<float> h_x(n, 1.0f);
     std::vector<float> h_y(n, 2.0f);
@@ -103,8 +103,8 @@ int main() {
 
     auto report = [&](const char* name, float ms, int grid) {
         const double gbs = kBytesPerElement * n / (ms * 1e-3) / 1e9;
-        std::printf("%-12s grid=%-6d %8.3f ms  %7.2f GB/s\n", name, grid, ms,
-                    gbs);
+        std::cout << std::format("{:<12} grid={:<6} {:8.3f} ms  {:7.2f} GB/s\n",
+                                 name, grid, ms, gbs);
     };
 
     const float ms_once =
@@ -119,8 +119,9 @@ int main() {
         time_ms([&] { saxpy_vec4<<<blocks, kBlock>>>(d_x4, d_y4, n4); });
     report("float4", ms_vec, blocks);
 
-    std::printf("speedup stride/once: %.2fx, vec4/stride: %.2fx\n",
-                ms_once / ms_stride, ms_stride / ms_vec);
+    std::cout << std::format(
+        "speedup stride/once: {:.2f}x, vec4/stride: {:.2f}x\n",
+        ms_once / ms_stride, ms_stride / ms_vec);
 
     // 复位 y 后单独跑一次向量化版本，校验结果正确性
     CUDA_CHECK(cudaMemcpy(d_y, h_y.data(), bytes, cudaMemcpyHostToDevice));
@@ -136,7 +137,7 @@ int main() {
             break;
         }
     }
-    std::printf("verify float4: %s\n", ok ? "PASS" : "FAIL");
+    std::cout << std::format("verify float4: {}\n", ok ? "PASS" : "FAIL");
 
     CUDA_CHECK(cudaFree(d_x));
     CUDA_CHECK(cudaFree(d_y));

@@ -47,7 +47,7 @@ int main() {
     CUDA_CHECK(cudaEventSynchronize(stop));
     float ms = 0.0f;
     CUDA_CHECK(cudaEventElapsedTime(&ms, start, stop));
-    std::printf("saxpy average time: %.3f ms\n", ms / iters);
+    std::cout << std::format("saxpy average time: {:.3f} ms\n", ms / iters);
 
     CUDA_CHECK(cudaEventDestroy(start));
     CUDA_CHECK(cudaEventDestroy(stop));

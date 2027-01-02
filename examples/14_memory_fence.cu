@@ -152,9 +152,10 @@ void bench(int n, int blocks) {
         [&] { reduce_single<<<blocks, kBlock>>>(d_in, d_partial, d_out, n); });
     const double err_single = rel_err();
 
-    std::printf("n=%-9d two-kernel %8.4f ms (err %.1e)  "
-                "single %8.4f ms (err %.1e)  speedup %.2fx\n",
-                n, two_ms, err_two, single_ms, err_single, two_ms / single_ms);
+    std::cout << std::format(
+        "n={:<9} two-kernel {:8.4f} ms (err {:.1e})  single {:8.4f} ms (err "
+        "{:.1e})  speedup {:.2f}x\n",
+        n, two_ms, err_two, single_ms, err_single, two_ms / single_ms);
 
     CUDA_CHECK(cudaFree(d_in));
     CUDA_CHECK(cudaFree(d_partial));
@@ -170,8 +171,8 @@ int main() {
         &blocks_per_sm, reduce_partial, kBlock, 0));
     const int blocks = prop.multiProcessorCount * blocks_per_sm;
 
-    std::printf("device: %s, %d SMs, blocks: %d\n", prop.name,
-                prop.multiProcessorCount, blocks);
+    std::cout << std::format("device: {}, {} SMs, blocks: {}\n", prop.name,
+                             prop.multiProcessorCount, blocks);
 
     // 长 kernel：省下的那次 launch 被计算时间掩盖，两者基本持平
     bench(1 << 24, blocks);

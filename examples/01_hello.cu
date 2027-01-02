@@ -3,13 +3,14 @@
 #include "common.cuh"
 
 __global__ void hello_kernel() {
-    std::printf("Hello from block %d, thread %d\n", blockIdx.x, threadIdx.x);
+    // 设备侧没有 std::format 与 std::cout，这里用 CUDA 自带的 printf
+    printf("Hello from block %d, thread %d\n", blockIdx.x, threadIdx.x);
 }
 
 int main() {
     int count = 0;
     CUDA_CHECK(cudaGetDeviceCount(&count));
-    std::printf("Found %d CUDA device(s)\n", count);
+    std::cout << std::format("Found {} CUDA device(s)\n", count);
     if (count == 0) {
         return 1;
     }
@@ -18,20 +19,21 @@ int main() {
     int driver_ver = 0;
     CUDA_CHECK(cudaRuntimeGetVersion(&runtime_ver));
     CUDA_CHECK(cudaDriverGetVersion(&driver_ver));
-    std::printf("CUDA driver/runtime: %d.%d / %d.%d\n", driver_ver / 1000,
-                (driver_ver % 1000) / 10, runtime_ver / 1000,
-                (runtime_ver % 1000) / 10);
+    std::cout << std::format("CUDA driver/runtime: {}.{} / {}.{}\n",
+                             driver_ver / 1000, (driver_ver % 1000) / 10,
+                             runtime_ver / 1000, (runtime_ver % 1000) / 10);
 
     for (int i = 0; i < count; ++i) {
         cudaDeviceProp prop{};
         CUDA_CHECK(cudaGetDeviceProperties(&prop, i));
-        std::printf("Device %d: %s\n", i, prop.name);
-        std::printf("  Compute capability: %d.%d\n", prop.major, prop.minor);
-        std::printf("  SM count: %d\n", prop.multiProcessorCount);
-        std::printf("  Global memory: %.1f MiB\n",
-                    prop.totalGlobalMem / (1024.0 * 1024.0));
-        std::printf("  Shared memory per block: %zu KiB\n",
-                    prop.sharedMemPerBlock / 1024);
+        std::cout << std::format("Device {}: {}\n", i, prop.name);
+        std::cout << std::format("  Compute capability: {}.{}\n", prop.major,
+                                 prop.minor);
+        std::cout << std::format("  SM count: {}\n", prop.multiProcessorCount);
+        std::cout << std::format("  Global memory: {:.1f} MiB\n",
+                                 prop.totalGlobalMem / (1024.0 * 1024.0));
+        std::cout << std::format("  Shared memory per block: {} KiB\n",
+                                 prop.sharedMemPerBlock / 1024);
     }
 
     CUDA_CHECK(cudaSetDevice(0));
