@@ -135,7 +135,7 @@
 
 主机侧调用顺序为：``cudaMalloc`` 分配设备内存 → ``cudaMemcpy`` 拷贝输入 → 启动 kernel → ``cudaDeviceSynchronize`` （或隐式同步的 ``cudaMemcpy`` ）等待完成 → 拷贝结果回主机 → ``cudaFree`` 释放。
 
-.. admonition:: 旁注 · 最早买单的是谁
+.. admonition:: 最早买单的是谁
    :class: aside
 
    CUDA 刚问世时最积极的用户不是互联网公司，而是两类算力早就卡住的行业：油气勘探的地震数据处理，和金融的衍生品定价。前者的核心是偏移成像，本质上是海量数据在规则网格上的逐点累加；后者是蒙特卡洛，把同一条定价公式放到几十万条随机路径上各算一遍。两者都符合这一节示例的形状——线程之间不通信，只有大量同构的读写与浮点运算。
@@ -187,7 +187,7 @@ launch 开销
 
 本机（CUDA 13.4 + 595 驱动）实测：空 kernel 约 1.2 µs/次，单 block 小 kernel 约 1.4 µs/次；同样 4096 个 block 的工作量，拆成 4096 次 launch 要 5.902 ms，合并成 1 次只要 0.005 ms。判据与用法见 :doc:`performance` 的 kernel launch 开销一节；把固定序列压成一次提交的做法见 :doc:`async` 的 CUDA Graph 一节。
 
-.. admonition:: 旁注 · CUDA Graph 是怎么来的
+.. admonition:: CUDA Graph 是怎么来的
    :class: aside
 
    那 1.2 µs 的提交开销在单个 kernel 上无关紧要，但对深度学习里成百上千个小 kernel 串成的流程就成了主要成本：主机来不及提交，GPU 中间就出现空隙。NVIDIA 的应对是把一段固定的 launch 序列录制成图，之后一次提交整张图，主机侧只剩一次调用。

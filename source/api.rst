@@ -127,7 +127,7 @@ CUDA源文件中可以同时包含host代码和device代码，nvcc首先将devic
 
 编译选项的实际影响见 :doc:`performance` ；一次编完所有示例用 ``make -C examples`` ，规则在 ``examples/Makefile`` 里。
 
-.. admonition:: 旁注 · cicc 与 LLVM
+.. admonition:: cicc 与 LLVM
    :class: aside
 
    ``nvcc`` 本身不是编译器，而是驱动一串工具的程序：``cudafe++`` 负责把 host 与 device 代码拆开，``cicc`` 编译设备侧代码，``ptxas`` 再把 PTX 汇编成 SASS。其中 ``cicc`` 的前端基于 LLVM，NVIDIA 在它之上定义了一层 NVVM IR（LLVM IR 的子集加扩展）作为优化入口。
@@ -432,7 +432,7 @@ kernel 里唯一可靠的"我是谁"就是这几个内置变量：``gridDim`` �
 
 这张表只是接口层面的选择，几种分配方式的实际代价、预取与建议（``cudaMemPrefetchAsync`` / ``cudaMemAdvise`` ）、内存池的回收策略以及对齐与 OOM 的处理见 :doc:`memory_management` 。
 
-.. admonition:: 旁注 · 两种"新"接口的来历
+.. admonition:: 两种"新"接口的来历
    :class: aside
 
    表里这两种分配方式都不是一开始就有的。统一内存在 CUDA 6（2014 年）引入，当时设备端还不能在缺页时自己取数据，主机与设备之间必须先整体同步才能启动 kernel；之后驱动才支持按页迁移，``cudaMemPrefetchAsync`` 与 ``cudaMemAdvise`` 这类提示接口也是在那之后补上的。
@@ -519,7 +519,7 @@ event 只有两个用途，判据也随之分两条。要 **计时** ，也就�
 
 流水线能拿到多少收益、瓶颈在哪见 :doc:`async` ；可运行版本是 ``examples/04_streams_pipeline.cu`` 、``examples/21_stream_priority.cu`` 和 ``examples/17_cuda_graph.cu`` 。
 
-.. admonition:: 旁注 · 默认流是个历史包袱
+.. admonition:: 默认流是个历史包袱
    :class: aside
 
    legacy 默认流那种"与所有其他流互相等待"的行为不是设计偏好，而是早年为了降低入门门槛：多流那时还不常用，让默认流表现得像一条全局顺序的通道，只写单流代码的程序就不必操心同步。等到多流成为常规写法，这条规则反过来成了障碍。

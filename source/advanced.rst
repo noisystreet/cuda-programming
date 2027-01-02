@@ -54,7 +54,7 @@ PTX（Parallel Thread Execution）是 NVIDIA 定义的虚拟指令集。``nvcc``
 
 两条信息很有意思：Tensor Core 版本 **一个字节共享内存都没用** （它把分块交给了硬件，没有手写 ``__shared__`` 分块），FP32 版本则用了 2 KB 共享内存和 1 个 barrier。寄存器数决定了每 SM 能驻留多少 warp（占用率），spill 则是明确的性能警报——一旦出现 "spill stores"，说明寄存器压力过大，应该减小 unroll 或分块尺寸。
 
-.. admonition:: 旁注 · 没人给你 SASS 的说明书
+.. admonition:: 没人给你 SASS 的说明书
    :class: aside
 
    PTX 是 NVIDIA 公开定义的虚拟指令集，有完整文档；而 ``ptxas`` 落下去的 SASS 从来没有正式手册。这意味着"最终机器码长什么样"只能靠 ``nvdisasm`` / ``cuobjdump -sass`` 反汇编出来读，指令的语义、编码与调度规则要靠实践去推。
@@ -165,7 +165,7 @@ cp.async：PTX 先于 C++ 的能力
 
 这也是为什么很多看起来"突然变快"的现代 kernel（FlashAttention、CUTLASS 的 GEMM）都长这个形状。CUDA 后来在 C++ 层补了对应接口：``cooperative_groups::memcpy_async`` 、``cuda::pipeline`` （``<cuda/pipeline>``），sm_90 更进一步有了 TMA（``cp.async.bulk`` ），用一条指令搬整个 2D tile，连地址计算都省了。
 
-.. admonition:: 旁注 · 新指令总是先在 PTX 里出现
+.. admonition:: 新指令总是先在 PTX 里出现
    :class: aside
 
    "先有 PTX 指令、过一两年才有 C++ 封装"是 CUDA 的一贯节奏。``cp.async`` 在 Ampere 上一开始只能写 inline PTX，之后才有了 ``cuda::pipeline`` 与 ``cooperative_groups::memcpy_async`` ；``wgmma`` 在 Hopper 上同样是先给 PTX，再由 CuTe 之类的高层抽象暴露出来。所以"要不要会写 inline PTX"这个问题，答案取决于你是否正处在那段窗口期里。
@@ -366,7 +366,7 @@ WMMA 是 C++ 层的封装，它下面是 PTX 的 ``mma`` 指令族。手写 ``mm
 + 小矩阵、形状奇怪（非 16 倍数）、batch 为 1 的推理：先量一下 padding 和 layout 转换的代价，很多时候打平甚至更慢
 + 精度敏感的场景：先跑 FP32 基线，再逐档降精度（TF32 → BF16 → FP16 → FP8），每一档都校验最终指标而不只是单步误差
 
-.. admonition:: 旁注 · Tensor Core 的几代与应用侧的需求
+.. admonition:: Tensor Core 的几代与应用侧的需求
    :class: aside
 
    Tensor Core 在 Volta（2017）上首次出现，第一代只支持 FP16 输入；Ampere（2020）加入 TF32 与 BF16，还引入结构化稀疏；Hopper（2022）加上 TMA、``wgmma`` 与 FP8；Blackwell（2024）继续把精度下探到 FP4。每一代的主线都是同一件事：让单位面积硅片在单位时间里完成更多乘累加，代价是数值格式一档比一档粗。

@@ -109,7 +109,7 @@ CUDA 提供三个粒度的栅栏：
 + ``acquire`` / ``release`` ：最常用的一对，用于"消费者读 flag、生产者写 flag"
 + ``seq_cst`` ：默认最强，代价也最高，只有在确实需要全局单一顺序时才用
 
-.. admonition:: 旁注 · 内存序是借来的
+.. admonition:: 内存序是借来的
    :class: aside
 
    C++11（2011 年）第一次把内存模型写进语言标准：``std::atomic`` 与 ``memory_order_acquire`` 这些概念从此有了精确定义。GPU 这边晚了将近十年——在此之前，CUDA 能给程序员的东西只有默认 relaxed 的原子函数和三档 ``__threadfence()`` ，要表达"先写数据、再置标志"，只能手工插 fence，然后在注释里写清楚自己在保证什么。
@@ -312,7 +312,7 @@ warp 内的 32 个 lane 共享一个指令流，因此可以低成本地交换�
     }
     out[i] = v;      // 每个 lane 得到本 warp 内到自己的累计值
 
-.. admonition:: 旁注 · lockstep 时代的终结
+.. admonition:: lockstep 时代的终结
    :class: aside
 
    Volta 之前，同一个 warp 的 32 个 lane 共用一套程序计数器和调用栈，硬件按 lockstep 推进：只要没有分歧，第 n 条指令一定是 32 个 lane 一起执行。不少老代码直接吃这个假设——不写同步，靠"我们本来就在同一拍上"在寄存器之间传值，这种写法叫 warp-synchronous programming。

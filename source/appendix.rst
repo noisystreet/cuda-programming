@@ -64,7 +64,7 @@ cuDNN 文档：
 + https://developer.nvidia.com/blog/cuda-graphs/
 + https://nvidia.github.io/cudnn-frontend/
 
-.. admonition:: 旁注 · cuDNN 出现之前
+.. admonition:: cuDNN 出现之前
    :class: aside
 
    cuDNN 在 2014 年发布，是 NVIDIA 第一个专为深度学习做的库，在此之前卷积这类算子要靠各框架各写一份实现。它把卷积抽象成"描述符 + 执行计划"：用户给出张量形状、布局、数据类型，库负责挑一个实现——本页那些 descriptor、engine、heuristics 概念的由来就在这里。后面 Graph API 做的事只是把这一步做得更细，把融合也纳入选择范围。
@@ -122,7 +122,7 @@ Thrust 是一个基于 CUDA 的类似 C++ STL 的库，封装了各种常用的�
 + https://www.shuzhiduo.com/A/kmzLNoBY5G/
 + https://blog.csdn.net/Megvii_tech/article/details/122053556
 
-.. admonition:: 旁注 · Thrust 的来历与合流
+.. admonition:: Thrust 的来历与合流
    :class: aside
 
    Thrust 起初是开源的独立项目，作者是 Jared Hoberock 与 Nathan Bell，目标是让 GPU 上的并行算法写起来像 STL；后来它被吸收进 CUDA Toolkit，从第三方库变成官方组件。这一步让它在教学和原型阶段几乎零成本可用，也解释了本页链接里为什么既有仓库地址、又有独立的教程站。

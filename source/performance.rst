@@ -79,7 +79,7 @@ kernel launch 开销
 
    要不要为减少 launch 次数动手，先做个估算：单次 kernel 执行时间 × 次数 与 次数 × launch 开销 谁大。单次只有几微秒时，launch 开销能占一半以上；单次已经上百微秒，这项优化基本没有意义。
 
-.. admonition:: 旁注 · 算子融合其实是在省 launch
+.. admonition:: 算子融合其实是在省 launch
    :class: aside
 
    深度学习框架里被反复讨论的"算子融合"，从 GPU 的角度看首先是一笔 launch 账：把 add、relu、mul 三个相邻的小 kernel 合成一个，省下两次提交，也省下两次把中间结果写回显存再读出来。前者就是本节这几微秒，后者往往才是更大的那一半。
@@ -255,7 +255,7 @@ AI 低于拐点的 kernel 受带宽限制，再优化计算也不会更快；高
 
    Roofline 的正确用法是排除法：AI 远小于拐点 → 别再优化计算；AI 远大于拐点且实测接近峰值 → 已经到位；两头都不挨着 → 问题在并行度、延迟隐藏或访存模式。表中的"最少访存"指算法理论上必须搬运的字节数，实际流量通常更大（重复读、cache 行填充），所以真实 AI 往往比算出的小。
 
-.. admonition:: 旁注 · 一张纸上的性能模型
+.. admonition:: 一张纸上的性能模型
    :class: aside
 
    Roofline 出自伯克利的一篇 2009 年论文，作者是 Samuel Williams、Andrew Waterman 与 David Patterson，题目就叫 "Roofline: An Insightful Visual Performance Model for Multicore Architectures"。它想回答的问题很朴素：在争论"这个核跑得够不够快"之前，先得知道上限在哪，而这个上限不该依赖任何一次具体测量。
@@ -309,7 +309,7 @@ AI 低于拐点的 kernel 受带宽限制，再优化计算也不会更快；高
 + 看 **Occupancy** 与资源限制（寄存器、shared memory、block 数），判断是否因资源占用过高导致延迟隐藏不足
 + ncu 需要重放 kernel，不适合直接分析超长 kernel 或交互式程序；可以先用 ``--launch-skip``、``--launch-count`` 缩小范围
 
-.. admonition:: 旁注 · 一个工具拆成两个
+.. admonition:: 一个工具拆成两个
    :class: aside
 
    ``nvprof`` 从 CUDA 3 时代就开始服役，一条命令能同时给出 API 耗时、kernel 时间和若干硬件计数器，很多老教程里的数字都是它测的。规模变大之后它的局限暴露出来：系统级时间线与单个 kernel 的深度分析，采样方式、开销、要回答的问题都不一样，挤在一个工具里两头都做不深。

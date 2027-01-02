@@ -27,7 +27,7 @@
 
 注意每次迭代末尾的 ``__syncthreads()`` 不能省略，否则下一轮加载会覆盖其他线程尚未读完的 shared memory 数据。在 RTX 4060 上以 512×512×512 测试，该实现相对朴素实现约有明显加速；想再往上走，要么用 Tensor Core（见 :doc:`advanced` 的 Tensor Core 一节），要么直接用 cuBLAS（见 :doc:`libraries` ）——手写分块在 512³ 上约 1.02 TFLOPS，cuBLAS 是 7.26 TFLOPS。
 
-.. admonition:: 旁注 · GEMM 背后的几十年
+.. admonition:: GEMM 背后的几十年
    :class: aside
 
    矩阵乘之所以有 cuBLAS 这种"官方替你写好"的东西，是因为它比 CUDA 早出现了二十多年。BLAS 标准在 1970 年代末定下来，最初只规定向量与矩阵-向量运算，也就是后来的 Level 1 与 Level 2；Level 3 的矩阵-矩阵乘法要到 1980 年代末才补上。分块、打包、内核选择这些手法，都是从那时起的参考实现一代代磨出来的。
@@ -95,7 +95,7 @@
 
 想省掉手写这一步，CUB 的 ``DeviceReduce`` 是现成的（见 :doc:`libraries` ，16M int 求和 0.311 ms）。
 
-.. admonition:: 旁注 · 一份被反复引用的归约教程
+.. admonition:: 一份被反复引用的归约教程
    :class: aside
 
    归约的这几种写法不是从教科书里长出来的，而是 NVIDIA 的 Mark Harris 在 2007 年前后做的一份逐级优化演示：从最朴素的一线程一元素开始，一路推到 warp shuffle 与多级归约，每一版都给出耗时对照。那份材料后来成了 CUDA 教学的通用模板，本节 shared 树形与 warp shuffle 的排序与它基本一致。
@@ -196,7 +196,7 @@
 
 减少原子竞争的思路可以归纳为三条：把累加搬到片上（shared memory）、按地址分片让不同 warp 负责不同区间、减少参与累加的线程数（先做 warp 内归约再原子加一次）。
 
-.. admonition:: 旁注 · shared memory 原子是后来才有的
+.. admonition:: shared memory 原子是后来才有的
    :class: aside
 
    "先在片上累计，最后再对全局做几百次原子加"这条技巧，依赖一个容易被忽略的硬件前提：shared memory 上也能做原子操作。早期的 GPU 只对全局内存提供原子操作，片上没有对应指令，同一个 block 的线程也只能挤到 L2 上去抢同一个地址。
