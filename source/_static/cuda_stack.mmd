@@ -1,0 +1,13 @@
+flowchart BT
+    APP["上层框架与应用<br/>PyTorch / TensorFlow / 自研程序"]
+    LIB["CUDA 库<br/>cuBLAS / cuFFT / cuRAND / NCCL"]
+    RT["CUDA Runtime<br/>libcudart：cudaMalloc、kernel launch"]
+    UMD["用户态驱动<br/>libcuda：Driver API"]
+    KMD["内核态驱动<br/>nvidia.ko"]
+    GPU["GPU 硬件<br/>SM / 显存"]
+    APP --> LIB
+    APP --> RT
+    LIB --> RT
+    RT --> UMD
+    UMD --> KMD
+    KMD --> GPU

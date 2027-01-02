@@ -133,6 +133,10 @@ CUDA 的内存层次决定了程序能跑多快，按距离计算单元的远近
 + L2 cache：整个 GPU 共享，所有 SM 的访存都会经过它
 + Global memory：显存，容量最大、延迟最高，也是 H2D / D2H 拷贝的对象
 
+访问路径大致是：线程先看寄存器，miss 后依次落到 shared memory（仅限显式访存）、L1、L2，最后才到显存；写操作同样要逐级穿过去，这也是"写完不 fence 别人可能看不到"的物理原因。
+
+.. mermaid:: _static/memory_hierarchy.mmd
+
 下表给出量级参考（不同架构会有出入，具体数值建议用 microbenchmark 实测）：
 
 .. list-table::
@@ -236,6 +240,10 @@ CUDA 采用 SIMT（Single Instruction, Multiple Threads）模型：程序员写�
 + grid：一次 launch 启动的所有 block，维度是 ``gridDim`` ，当前 block 的坐标是 ``blockIdx``
 + block：一个 block 内的所有线程，维度是 ``blockDim`` ，当前线程的坐标是 ``threadIdx``
 + thread：最小编程单位
+
+三者的包含关系与硬件映射如图。block 是"打包投递"的单位，硬件把它整体分配给某个 SM，SM 再把 block 内的线程按 32 个一组切成 warp 调度：
+
+.. mermaid:: _static/thread_hierarchy.mmd
 
 对一维数据，全局索引是：
 

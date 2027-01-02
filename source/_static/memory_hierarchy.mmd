@@ -1,0 +1,17 @@
+flowchart LR
+    T["Thread"]
+    R["Register<br/>线程私有 · 1 cycle"]
+    S["Shared memory<br/>block 内共享 · 片上"]
+    L1["L1 / Read-only cache<br/>SM 内共享 · 硬件管理"]
+    L2["L2 cache<br/>全 GPU 共享"]
+    GM["Global memory<br/>显存 · 数百 cycle"]
+    CX["Constant / Texture<br/>只读 · 有缓存"]
+    T --> R
+    T --> S
+    T --> L1
+    T --> L2
+    T --> GM
+    T --> CX
+    S -.->|"同一条访存链路"| L2
+    L1 -.-> L2
+    L2 -.-> GM
