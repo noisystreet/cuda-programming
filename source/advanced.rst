@@ -18,6 +18,55 @@
 + 跨卡拷贝带宽远低于卡内显存带宽，应尽量减少频繁的跨卡数据搬运和同步
 + 多进程、一进程一卡通常比单进程多线程多卡更简单，PyTorch 中一般用 ``torchrun`` 启动
 
+CUDA Graph
+-------------
+
+一次 kernel launch 的提交开销在 1~1.5 µs 量级（见 :doc:`performance` 的 kernel launch 开销一节）。当一段计算由几十上百个短 kernel 串起来时，GPU 算完了常常在等主机下一次提交，主机侧反而成了瓶颈。CUDA Graph 的办法是把"固定的 launch 序列"录制一次，之后每次只提交一个 graph launch。
+
+三个核心概念：
+
++ **graph**：录下来的任务序列，包含 kernel、memcpy 以及它们之间的依赖关系
++ **exec**：把 graph 实例化成可执行计划（``cudaGraphExec_t`` ），实例化时会做一次优化（节点合并、资源预分配），所以只做一次
++ **capture**：一种录制方式，在 stream 上照常写 launch 代码，前后包上 ``cudaStreamBeginCapture`` / ``cudaStreamEndCapture``
+
+``examples/17_cuda_graph.cu`` 把 8 个 stage 的 kernel 序列录成图，再和逐个 launch 对比：
+
+.. literalinclude:: ../examples/17_cuda_graph.cu
+   :language: cuda
+   :start-at: // 图方式：
+   :end-before: double time_ms(
+
+本机实测（8 stage × 200 轮，每个 stage 处理 256K 个 float）：
+
+.. list-table::
+   :header-rows: 1
+
+   * - 提交方式
+     - 总耗时
+     - 每轮
+     - 摊到每次 launch
+   * - 逐个 launch
+     - 4.707 ms
+     - 0.0235 ms
+     - 2.94 µs
+   * - graph 重放
+     - 3.848 ms
+     - 0.0192 ms
+     - 2.41 µs
+
+每轮 1.22x。收益不算惊艳，原因是这里的 kernel 本身要跑 1.5 µs 左右，launch 开销只占一半；把 stage 换成更短的 kernel（或者像 PyTorch 那样在 Python 侧逐层发起），提交占比会大幅上升，收益随之放大。PyTorch 的 ``torch.cuda.graphs``、TensorRT 的 engine、cuDNN/cuBLAS 的内部实现走的都是同一条路。
+
+使用要点：
+
++ 只有 **shape 和参数不变** 的序列才适合录图；每轮数据地址可以变，但要通过 ``cudaGraphExecKernelNodeSetParams`` 更新节点参数，或者干脆只用录制时固定的缓冲
++ 捕获期间不能调用同步 API（``cudaDeviceSynchronize``、不带 stream 的 ``cudaMemcpy``），否则 capture 直接失败或录进错误的依赖
++ 同一个 ``cudaGraphExec_t`` 可以反复 launch，但不能并发 launch——必须等上一次执行完成
++ 实例化本身有成本（数十微秒到毫秒级），只跑一两次的场景不要用 graph
+
+.. note::
+
+   除 stream capture 外，还有显式构图 API（``cudaGraphAddKernelNode``、``cudaGraphAddMemcpyNode`` 等），适合任务序列在运行时才确定的场景；capture 更适合"已有代码不想改"的情况。另外 ``cudaGraphUpload`` 可以提前把图传到设备，进一步降低首次 launch 的延迟。
+
 PTX
 -------
 
@@ -54,40 +103,10 @@ Tensor Core 对外的 warp 级编程接口是 WMMA（Warp Matrix Multiply-Accumu
 
 下面的 kernel 计算行主序的 ``C = A * B``，A 为 M×K 的 ``half``，B 为 K×N 的 ``half``，C 为 M×N 的 ``float``。完整示例（含 CPU 结果校验）见 ``examples/07_matmul_wmma.cu``：
 
-.. code-block:: cuda
-
-    #include <cuda_fp16.h>
-    #include <mma.h>
-
-    namespace wmma = nvcuda::wmma;
-
-    constexpr int WM = 16;
-    constexpr int WN = 16;
-    constexpr int WK = 16;
-
-    __global__ void wmma_matmul(const half* a, const half* b, float* c,
-                                int m, int n, int k) {
-        wmma::fragment<wmma::matrix_a, WM, WN, WK, half, wmma::row_major> a_frag;
-        wmma::fragment<wmma::matrix_b, WM, WN, WK, half, wmma::row_major> b_frag;
-        wmma::fragment<wmma::accumulator, WM, WN, WK, float> c_frag;
-        wmma::fill_fragment(c_frag, 0.0f);
-
-        int tile_row = blockIdx.y * WM;
-        int tile_col = blockIdx.x * WN;
-        for (int t = 0; t < k; t += WK) {
-            // ldm 是行主序矩阵的 leading dimension：A 为 K，B 为 N
-            wmma::load_matrix_sync(a_frag, a + tile_row * k + t, k);
-            wmma::load_matrix_sync(b_frag, b + t * n + tile_col, n);
-            wmma::mma_sync(c_frag, a_frag, b_frag, c_frag);
-        }
-        wmma::store_matrix_sync(c + tile_row * n + tile_col, c_frag, n,
-                                wmma::mem_row_major);
-    }
-
-    // 主机侧启动：每个 block 一个 warp，负责一个 16×16 的输出分块
-    dim3 grid(n / WN, m / WM);
-    wmma_matmul<<<grid, 32>>>(d_a, d_b, d_c, m, n, k);
-    cudaDeviceSynchronize();  // 同步完成后再把结果拷贝回主机
+.. literalinclude:: ../examples/07_matmul_wmma.cu
+   :language: cuda
+   :start-at: namespace wmma
+   :end-before: int main()
 
 使用 WMMA 时需要注意：
 

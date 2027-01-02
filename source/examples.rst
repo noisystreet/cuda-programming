@@ -320,6 +320,30 @@ CUDA stream 用来管理执行单元的并发操作：同一个 stream 内的操
 + https://developer.nvidia.com/blog/gpu-pro-tip-cuda-7-streams-simplify-concurrency/
 + https://lulaoshi.info/gpu/python-cuda/streams.html
 
+launch 开销
+----------------
+
+一次 launch 的提交开销与 kernel 工作量无关，kernel 越短它占比越高。``examples/16_launch_overhead.cu`` 分别测了主机提交耗时与连续 launch 的平均耗时，并对比"多次 launch"与"一次 launch"：
+
+.. literalinclude:: ../examples/16_launch_overhead.cu
+   :language: cuda
+   :start-at: // 主机侧提交耗时
+   :end-before: int main()
+
+本机（CUDA 13.4 + 595 驱动）实测：空 kernel 约 1.2 µs/次，单 block 小 kernel 约 1.4 µs/次；同样 4096 个 block 的工作量，拆成 4096 次 launch 要 5.902 ms，合并成 1 次只要 0.005 ms。判据与用法见 :doc:`performance` 的 kernel launch 开销一节。
+
+CUDA Graph
+----------------
+
+固定序列的 launch 可以录成图后重放，把 N 次提交压成 1 次。``examples/17_cuda_graph.cu`` 用 8 个 stage 的序列对比逐个 launch 与 graph 重放，并逐元素校验两者结果一致：
+
+.. literalinclude:: ../examples/17_cuda_graph.cu
+   :language: cuda
+   :start-at: // 图方式：
+   :end-before: double time_ms(
+
+本机实测（8 stage × 200 轮）：逐个 launch 4.707 ms，graph 重放 3.848 ms，约 1.22x；摊到每次 kernel launch 是 2.94 µs → 2.41 µs。概念、约束与适用场景见 :doc:`advanced` 的 CUDA Graph 一节。
+
 CUDA intrinsics
 ---------------
 
