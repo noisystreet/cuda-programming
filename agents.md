@@ -88,5 +88,6 @@ python3 web/build_all.py --only cuda-programming
 ## 已知限制
 
 - `make examples` / `make examples-run` 需要本地有 `nvcc` 与 NVIDIA GPU；纯文档环境下可跳过这两步，但涉及示例改动的提交必须至少保证能编译（CI 的 `examples` 任务会用 CUDA 容器编译，不运行）。
+- 本机 `nvcc` 在 `/usr/local/cuda/bin/`，**不在 `PATH` 里**（`which nvcc` 查不到）。`examples/Makefile` 通过 `CUDA_HOME ?= /usr/local/cuda` 已经处理好了，所以 `make -C examples` 可直接用；但要手敲 `nvcc` 命令时需写全路径。
 - `make check` 依赖 `clang-format`、`sphinx-lint`、`codespell` 三个外部工具，版本见 `requirements.txt`；缺哪个就装哪个，不要注释掉门禁。
 - 示例架构默认 `sm_89`，换架构用 `make -C examples ARCH=sm_XX`；不要为跑通某台机器而改默认值。
