@@ -64,6 +64,13 @@ make clean           # 清理 build/ 与 examples/bin/
 python3 web/build_all.py --only cuda-programming
 ```
 
+**改过 `source/index.rst` 的 toctree 之后必须清掉项目的 doctree 缓存再构建**，否则未改动内容的页面不会重写，侧栏仍显示旧的章节编号：
+
+```bash
+rm -rf "_site/.doctrees/体系结构/cuda-programming"
+python3 web/build_all.py --only "CUDA 编程实战"
+```
+
 ## 硬性约束
 
 1. **`make check` 必须全绿**。`lint` 目标用 `-W --keep-going` 构建，任何 Sphinx 警告都视为失败；不要为了让告警消失而放宽 `-W`。
