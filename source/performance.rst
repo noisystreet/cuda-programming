@@ -73,7 +73,7 @@ kernel launch 开销
 + 拆成 4096 次 launch：5.902 ms
 + 合并成 1 次 launch：0.005 ms
 
-差了三个数量级（1167x）。这 5.9 ms 里几乎全是 1.4 µs × 4096 的纯提交开销，真正干活只要几微秒。:doc:`examples` 里 ``13_grid_stride`` 用 grid-stride、``14_memory_fence`` 用单段式归约，本质都是把"多次 launch"压成"一次 launch"。
+差了三个数量级（1167x）。这 5.9 ms 里几乎全是 1.4 µs × 4096 的纯提交开销，真正干活只要几微秒。:doc:`examples` 里 ``13_grid_stride`` 用 grid-stride、``14_memory_fence`` 用单段式归约，本质都是把"多次 launch"压成"一次 launch"；序列本身固定、无法合并时，则用 CUDA Graph 把 N 次提交压成 1 次（见 :doc:`async` 的 CUDA Graph 一节）。
 
 .. tip::
 

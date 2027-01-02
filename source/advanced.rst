@@ -88,7 +88,7 @@ PCIe 单向带宽的算法是"每 lane 每代约 1 GB/s 再乘 0.99/0.98 的编�
 跨卡同步
 ~~~~~~~~~~~~~
 
-卡内同步用 stream 和 event（见 :doc:`examples` 的 event 一节）。跨卡同步还是这两样东西，关键在于 event 可以跨设备等待：
+卡内同步用 stream 和 event（见 :doc:`async` 的 event 一节）。跨卡同步还是这两样东西，关键在于 event 可以跨设备等待：
 
 .. code-block:: cuda
 

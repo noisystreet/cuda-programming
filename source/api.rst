@@ -293,6 +293,8 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
 
 代价是首次访问时可能触发页迁移，性能不如显式拷贝可控；对性能敏感的场景仍然优先 ``cudaMalloc`` + ``cudaMemcpy`` 。
 
+这张表只是接口层面的选择，几种分配方式的实际代价、预取与建议（``cudaMemPrefetchAsync`` / ``cudaMemAdvise`` ）、内存池的回收策略以及对齐与 OOM 的处理见 :doc:`memory_management` 。
+
 事件（Event）管理API
 ````````````````````````````````````````````````
 
