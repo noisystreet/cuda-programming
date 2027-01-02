@@ -23,6 +23,15 @@ CUDA 软件栈从下到上大致为：
 
 本手册面向实战，配套示例源码位于仓库根目录的 ``examples/`` 下，可先用 ``make -C examples run`` 验证环境。关于编译器和运行时内部机制可参考工作区中的 ``deep_dive_into_cuda``，关于 GPU 硬件架构可参考 ``gpu_internal``。GPU 的硬件结构见 :doc:`basics`，编译选项与 ``nvcc`` 用法见 :doc:`api`。
 
+.. admonition:: 旁注 · 名字的由来与三条路线
+   :class: aside
+
+   CUDA 全称 Compute Unified Device Architecture，2006 年底随 G80 架构（GeForce 8800 GTX）正式发布。在这之前，用 GPU 做通用计算要靠图形 API"绕路"：把数据假装成纹理，把计算伪装成渲染一遍画面。CUDA 的意义在于给了 GPU 一套真正的 C 语言编程接口，从此 GPU 计算不再需要懂图形学。
+
+   同一年代还有两个竞争者走向不同结局：OpenCL 由 Apple 提出、2008 年交由 Khronos 标准化，胜在跨厂商但生态分散；微软的 DirectCompute 绑定 Windows。CUDA 只支持自家硬件，却因为工具链、数学库和调试器长期领先，成了事实标准——这也是今天"换 GPU 容易、换 CUDA 生态难"的由来。
+
+   作者团队里值得记住的是 Ian Buck：他在斯坦福做的 Brook 语言（用流式数据并行扩展 C）是 CUDA 的直接前身，2004 年加入 NVIDIA 后把这套思路做成了产品。
+
 CUDA开发环境配置
 --------------------
 
@@ -134,6 +143,15 @@ Linux下CUDA开发环境配置
 
 注意CUDA需要和特定版本的驱动、编译器结合使用，版本不匹配可能会出问题, 参考CUDA Compatibility [#CUDA_Compatibility]_ 和 Support Matrix [#cudnn_support]_，以安装正确的gcc/CUDA/cuDNN版本组合。
 
+.. admonition:: 旁注 · 从 Tesla 到统一工具链
+   :class: aside
+
+   2007 年 NVIDIA 把面向计算的显卡单独命名为 Tesla，与消费级的 GeForce、专业图形的 Quadro 并列。三者共用同一套 CUDA toolkit 与 ``nvcc`` ：装一次 toolkit，GeForce 也能编出数据中心那份代码，差别只在硬件能力，比如 FP64 的比例、显存容量与 ECC。
+
+   这个选择让 CUDA 的入门门槛压得很低，代价是版本耦合：驱动、toolkit、cuDNN 三者要按官方矩阵对齐，跨版本混搭往往能编过却跑不对。
+
+   所以上一段强调的"版本组合"不是配置洁癖——统一工具链是 CUDA 生态最大的优势，也顺带成了它最常见的故障源。
+
 参考：
 
 .. [#cuda_gpus] https://developer.nvidia.com/cuda-gpus
@@ -241,6 +259,11 @@ https://pypi.org/search/?q=nvidia
 
 #. nsys
 #. ncu
+
+.. admonition:: 旁注 · 找不到 nvprof 是正常的
+   :class: aside
+
+   照着十几年前的教程装完环境，第一件事往往是找 ``nvprof`` ——它已经没有了：CUDA 10 起被标记废弃，CUDA 11 起彻底移除。取而代之的是两个分工明确的工具，``nsys`` 看整条时间线、``ncu`` 钻单个 kernel，这也是上面列表里只列这两个的原因。工具为什么会被拆开，见 :doc:`performance` 的性能分析工具一节。
 
 GPU查看和设置：
 

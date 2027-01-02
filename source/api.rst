@@ -127,6 +127,14 @@ CUDA源文件中可以同时包含host代码和device代码，nvcc首先将devic
 
 编译选项的实际影响见 :doc:`performance` ；一次编完所有示例用 ``make -C examples`` ，规则在 ``examples/Makefile`` 里。
 
+.. admonition:: 旁注 · cicc 与 LLVM
+   :class: aside
+
+   ``nvcc`` 本身不是编译器，而是驱动一串工具的程序：``cudafe++`` 负责把 host 与 device 代码拆开，``cicc`` 编译设备侧代码，``ptxas`` 再把 PTX 汇编成 SASS。其中 ``cicc`` 的前端基于 LLVM，NVIDIA 在它之上定义了一层 NVVM IR（LLVM IR 的子集加扩展）作为优化入口。
+
+   这个选择有实际后果：Clang 对 CUDA 的支持之所以能做得比较完整，是因为两边共享同一套 LLVM 基础设施；NVVM IR 也成了第三方生成 GPU 代码的稳定入口，今天不少 DSL 与 JIT 编译器都是先吐 NVVM IR 或 PTX，再交给驱动。
+
+   所以 ``g++`` 不认识 ``.cu`` 这条边界比看上去窄——真正不能替换的只是 ``<<< >>>`` 这类源码层扩展，中间层其实是开放的。
 
 编译CUDA程序的cmake文件
 ````````````````````````````````````````````````
@@ -424,6 +432,15 @@ kernel 里唯一可靠的"我是谁"就是这几个内置变量：``gridDim`` �
 
 这张表只是接口层面的选择，几种分配方式的实际代价、预取与建议（``cudaMemPrefetchAsync`` / ``cudaMemAdvise`` ）、内存池的回收策略以及对齐与 OOM 的处理见 :doc:`memory_management` 。
 
+.. admonition:: 旁注 · 两种"新"接口的来历
+   :class: aside
+
+   表里这两种分配方式都不是一开始就有的。统一内存在 CUDA 6（2014 年）引入，当时设备端还不能在缺页时自己取数据，主机与设备之间必须先整体同步才能启动 kernel；之后驱动才支持按页迁移，``cudaMemPrefetchAsync`` 与 ``cudaMemAdvise`` 这类提示接口也是在那之后补上的。
+
+   ``cudaMallocAsync`` 更晚，思路来自流序分配器（stream-ordered allocator）：把分配与释放也当成流上的一条命令，于是分配不必再和设备同步。这正好对上本章点名的那类问题——在热循环里反复 ``cudaMalloc`` 与 ``cudaFree`` 会拖出设备级停顿。
+
+   两者的动机不同：统一内存是为了少写代码，流序分配是为了少停顿。这就是下一节两条判据的由来。
+
 **什么时候用 / 怎么选**
 
 判据只有两条：这块缓冲会不会成为瓶颈，以及谁需要访问它。
@@ -501,6 +518,15 @@ event 只有两个用途，判据也随之分两条。要 **计时** ，也就�
 + 在 stream capture 期间调用同步 API 或同步拷贝。原因：capture 要把调用录成图而不是真的执行，``cudaStreamSynchronize`` 这类同步操作会让 capture 直接失败，需要拷贝就用 ``cudaMemcpyAsync`` （见 :doc:`async` 的 CUDA Graph 一节）。
 
 流水线能拿到多少收益、瓶颈在哪见 :doc:`async` ；可运行版本是 ``examples/04_streams_pipeline.cu`` 、``examples/21_stream_priority.cu`` 和 ``examples/17_cuda_graph.cu`` 。
+
+.. admonition:: 旁注 · 默认流是个历史包袱
+   :class: aside
+
+   legacy 默认流那种"与所有其他流互相等待"的行为不是设计偏好，而是早年为了降低入门门槛：多流那时还不常用，让默认流表现得像一条全局顺序的通道，只写单流代码的程序就不必操心同步。等到多流成为常规写法，这条规则反过来成了障碍。
+
+   CUDA 7（2015 年）给出了 per-thread default stream：每个主机线程拥有自己的默认流，彼此之间不再隐式同步。它必须通过编译选项或宏显式启用，因为改变默认语义会让依赖旧行为的代码悄悄失效，比如把默认流当全局栅栏用的库。
+
+   所以上面那三种解法里，``cudaStreamNonBlocking`` 是局部修补，后两种是全局改。选哪条，取决于你能否假定整份代码都愿意改。
 
 错误处理API
 ````````````````````````````````````````````````

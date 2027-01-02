@@ -48,6 +48,11 @@ cuBLAS 是 BLAS 的 GPU 实现，最常用的是 ``cublasSgemm`` / ``cublasDgemm
 + **需要融合** （如 GEMM + bias + 激活）时先看 ``cublasLtMatmul`` ，它支持 epilogue 融合、混合精度和更细的 workspace 控制。深度学习框架里的 GEMM 基本都走这条路
 + 矩阵乘的 workspace 要自己给：``cublasSetWorkspace`` 或 ``cublasLtMatmul`` 的 workspace 参数，给得不合适会掉到慢算法上
 
+.. admonition:: 旁注 · 列主序的年纪比 CUDA 还大
+   :class: aside
+
+   cuBLAS 的接口形状不是 NVIDIA 定的，而是继承自 BLAS 标准，那段历史在 :doc:`patterns` 的矩阵乘一节已经提过。值得在这里补的是两个后果：一是 ``m`` 、``n`` 、``k`` 的顺序、``lda`` 的语义、列主序的约定，都是从 Fortran 时代一路带过来的，不是 CUDA 时代的设计选择——所以"列主序是第一个坑"里那个坑，年纪比 CUDA 本身还大；二是 cuBLAS 闭源，不发布源码、随 Toolkit 分发、针对每一代架构单独调优，好处是同一份代码换到新卡上常常"免费变快"，代价是看不到它选了哪个 kernel，真要拆开只能走 ``cublasLtMatmul`` 的算法选择，或者换 CUTLASS 自己拼。
+
 CUB：设备级算法原语
 ----------------------
 
@@ -94,6 +99,15 @@ device-wide 接口有个统一的模式：先问需要多少临时存储，再�
 + **排序是 radix sort，不是比较排序**。``DeviceRadixSort`` 按位排序，速度快但只支持整型和浮点（浮点用特定位翻转技巧），自定义比较函数要用 ``DeviceSegmentedRadixSort`` 或回到 Thrust/CUB 的 merge sort
 
 CUB 随 CUDA Toolkit 一起发布，不需要额外的库：CUDA 13 起 CCCL（CUB + Thrust + libcu++）的头文件放在 ``/usr/local/cuda/include/cccl/`` 下，``#include <cub/cub.cuh>`` 直接可用，编译时不需要加任何 ``-l`` 参数。
+
+.. admonition:: 旁注 · CUB 的来历与 CCCL 的合流
+   :class: aside
+
+   CUB 最初并不是随 Toolkit 分发的组件，而是 NVIDIA Research 的 Duane Merrill 做出来的独立库，名字是 CUDA UnBound 的缩写。它当年解决的问题正是前面手写过的那些：让 reduce、scan、sort 在任意 block 尺寸、任意架构上都稳，而不是只在作者测过的那一档数据上好看。
+
+   有意思的是它后来反过来影响了 Thrust。Thrust 原本有一套自己的设备端算法实现，CUB 的 block 级与 warp 级原语成熟之后，两边开始共享同一层底层，再往后加入 libcu++，三个库被组织成 CCCL 一起维护。所以前面那句"Thrust 的 ``sort`` 底层调用的正是 CUB 的 radix sort"不是巧合，而是共享代码的直接结果。
+
+   工程上的含义是：一旦用上 CUB，就同时继承了 Thrust 与 libcu++ 的演进路线，升级 Toolkit 时三个库一起动。排查性能或行为变化时，把版本放在一起看，比单独怀疑某个库靠谱。
 
 Thrust：STL 风格的并行算法
 ------------------------------
@@ -187,6 +201,15 @@ cuBLAS 是"调一个函数"，CUB 是"调一个算法"，CUTLASS 是"用模板�
 .. tip::
 
    CUTLASS 同时是一份好教材：仓库 ``examples/`` 目录下的例子按难度递增（从 ``00_basic_gemm`` 起步），一路教到 TMA 与 warp specialization。读完再回头看 :doc:`advanced` 的 Tensor Core 一节，会明白 cuBLAS 那 7.26 TFLOPS 是怎么攒出来的。
+
+.. admonition:: 旁注 · 把 GEMM 拆成模板的那批人
+   :class: aside
+
+   CUTLASS 在 2017 年前后开源，主导者是 NVIDIA 的 Andrew Kerr 等人。它要解决的是一个很具体的问题：cuBLAS 只给一个函数，性能好但形状固定；而深度学习里的 GEMM 后面总想跟一点自己的东西（bias、激活、量化）。CUTLASS 的做法是把一个 GEMM kernel 拆成可组合的模板组件——global 到 shared 的搬运策略、warp 级 ``mma`` 的形状、流水级数、epilogue——让使用者拼出自己的那一份，同时把性能维持在 cuBLAS 的量级。
+
+   这个"拆开"的思路后来波及了整个生态：FlashAttention 这类算子库借用的仍是同一套分块与流水骨架；3.x 换成 CuTe 之后，连布局与拷贝也被抽象成可复用的描述。可以说今天讨论"手写 GEMM"时，实际讨论的往往是"在 CUTLASS 的组件里怎么选"。
+
+   回到本章的判断顺序：先看 cuBLAS 能不能覆盖，需要融合再上 CUTLASS，最后才是从 ``__shared__`` 写起——这条路线的可行性，很大程度上是这批人把门槛挪低换来的。
 
 其他库
 ----------

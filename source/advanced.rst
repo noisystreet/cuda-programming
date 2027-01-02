@@ -54,6 +54,15 @@ PTX（Parallel Thread Execution）是 NVIDIA 定义的虚拟指令集。``nvcc``
 
 两条信息很有意思：Tensor Core 版本 **一个字节共享内存都没用** （它把分块交给了硬件，没有手写 ``__shared__`` 分块），FP32 版本则用了 2 KB 共享内存和 1 个 barrier。寄存器数决定了每 SM 能驻留多少 warp（占用率），spill 则是明确的性能警报——一旦出现 "spill stores"，说明寄存器压力过大，应该减小 unroll 或分块尺寸。
 
+.. admonition:: 旁注 · 没人给你 SASS 的说明书
+   :class: aside
+
+   PTX 是 NVIDIA 公开定义的虚拟指令集，有完整文档；而 ``ptxas`` 落下去的 SASS 从来没有正式手册。这意味着"最终机器码长什么样"只能靠 ``nvdisasm`` / ``cuobjdump -sass`` 反汇编出来读，指令的语义、编码与调度规则要靠实践去推。
+
+   这条路被社区走通过。maxas 是早期最有名的尝试，作者 Scott Gray 靠逆向把 Maxwell 一代的 SASS 逐条摸清，用来自动生成高度调优的 GEMM；后来的 turingas 等项目延续了同样的做法。它们不是玩具——在某些场景下，按逆向结果排布指令确实能超过编译器的默认输出。
+
+   对日常工作的意义很实际：把 SASS 当作验证手段（确认生成了预期指令、没有意外多出几条），比试图把它背下来收益高得多。真正需要读透它的时候，通常已经到了要写库的阶段。
+
 从 PTX 看内建函数做了什么
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -155,6 +164,15 @@ cp.async：PTX 先于 C++ 的能力
     }
 
 这也是为什么很多看起来"突然变快"的现代 kernel（FlashAttention、CUTLASS 的 GEMM）都长这个形状。CUDA 后来在 C++ 层补了对应接口：``cooperative_groups::memcpy_async`` 、``cuda::pipeline`` （``<cuda/pipeline>``），sm_90 更进一步有了 TMA（``cp.async.bulk`` ），用一条指令搬整个 2D tile，连地址计算都省了。
+
+.. admonition:: 旁注 · 新指令总是先在 PTX 里出现
+   :class: aside
+
+   "先有 PTX 指令、过一两年才有 C++ 封装"是 CUDA 的一贯节奏。``cp.async`` 在 Ampere 上一开始只能写 inline PTX，之后才有了 ``cuda::pipeline`` 与 ``cooperative_groups::memcpy_async`` ；``wgmma`` 在 Hopper 上同样是先给 PTX，再由 CuTe 之类的高层抽象暴露出来。所以"要不要会写 inline PTX"这个问题，答案取决于你是否正处在那段窗口期里。
+
+   这个节奏也是生态壁垒的一部分：新硬件特性总是先在自家工具链里可用，其他方案得等抽象层跟上。跨厂商的 OpenCL 胜在通用，但新特性跟进慢、生态分散；SYCL 用现代 C++ 做抽象，起点更高；AMD 的 ROCm/HIP 与 CUDA 源码高度相似，迁移时语法改动常常很小，难的是库与调优工具；Intel oneAPI 走的是同一类思路。国内厂商做 GPGPU 时，硬件指标之外最重的负担同样落在软件栈与库生态上。
+
+   回到本章：某个新硬件特性值不值得为它专门写 inline PTX，本质上是在问这个特性当前有没有可靠的 C++ 出口。有就等，没有就自己写。
 
 内联汇编的规则与陷阱
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -347,6 +365,15 @@ WMMA 是 C++ 层的封装，它下面是 PTX 的 ``mma`` 指令族。手写 ``mm
 + 元素级运算、归约、扫描：不值得，它们本来就卡在带宽上
 + 小矩阵、形状奇怪（非 16 倍数）、batch 为 1 的推理：先量一下 padding 和 layout 转换的代价，很多时候打平甚至更慢
 + 精度敏感的场景：先跑 FP32 基线，再逐档降精度（TF32 → BF16 → FP16 → FP8），每一档都校验最终指标而不只是单步误差
+
+.. admonition:: 旁注 · Tensor Core 的几代与应用侧的需求
+   :class: aside
+
+   Tensor Core 在 Volta（2017）上首次出现，第一代只支持 FP16 输入；Ampere（2020）加入 TF32 与 BF16，还引入结构化稀疏；Hopper（2022）加上 TMA、``wgmma`` 与 FP8；Blackwell（2024）继续把精度下探到 FP4。每一代的主线都是同一件事：让单位面积硅片在单位时间里完成更多乘累加，代价是数值格式一档比一档粗。
+
+   把这条路线一路推下去的，是应用侧的需求。cuDNN 在 2014 年发布，专门服务深度学习，把卷积与 RNN 映射到当时的硬件上；2016 年发布的 PyTorch 又让大量研究者默认站在这些库上——于是新硬件特性只要被 cuDNN 或 cuBLAS 用上，很快就出现在所有框架里。反过来这也解释了本节那句"先确认 cuBLAS/cuDNN 能不能满足"：它们在替你消化硬件迭代的复杂度。
+
+   所以这一节真正的结论不是"用 Tensor Core 更快"，而是"精度可以换速度，但要有人算清楚换到哪一档仍然安全"。
 
 .. seealso::
 
