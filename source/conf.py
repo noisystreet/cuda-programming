@@ -20,7 +20,7 @@ html_theme_options = {
     'navigation_depth': 3,
 }
 html_static_path = ['_static']
-html_css_files = ['css/custom.css']
+html_css_files = ['css/custom.css', 'css/mermaid.css']
 html_baseurl = 'https://noisystreet.github.io/cuda-programming/'
 
 # Mermaid 图统一使用 neutral 浅色主题：sphinxcontrib-mermaid 会按浏览器深色偏好

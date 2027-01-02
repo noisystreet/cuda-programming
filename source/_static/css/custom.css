@@ -6,19 +6,7 @@
     background: #f8f8f8;
 }
 
-/* Mermaid 图：按容器宽度等比缩放并居中，避免小图被拉满整栏 */
-.rst-content .mermaid svg {
-    display: block;
-    max-width: 100%;
-    height: auto;
-    margin: 0 auto;
-}
-
-/* 节点少的竖向层级图（如 CUDA 软件栈）单独限宽，避免整栏拉伸 */
-.rst-content .mermaid-narrow div.mermaid {
-    max-width: 460px !important;
-    margin: 1.2em auto;
-}
+/* Mermaid 相关样式在 css/mermaid.css */
 
 /* 正文段落首行缩进 2 个汉字宽度 */
 .rst-content section > p,
