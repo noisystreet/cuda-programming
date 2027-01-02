@@ -1,6 +1,17 @@
 CUDA API 与 NVCC
 ====================
 
+这章怎么读
+--------------
+
+这是一份"边写边查"的参考：上面是签名，下面紧跟"什么时候该用、哪里容易错"。不必从头通读，按下面的路径取用即可。
+
+#. 先读「设备管理API」「内存管理API」「流管理API」三节，判据和误用清单够写出第一版能跑的程序
+#. 结果不对时再回来读「错误处理API」，它决定了你能多快把问题钉到某一行
+#. 「CUDA程序和编译」与「编译CUDA程序的cmake文件」两节等真要建工程、要发布二进制时再看；单文件实验用一行 ``nvcc`` 就够
+
+各节的完整可运行代码都在仓库的 ``examples/`` 目录下：设备查询与第一个 kernel 见 ``examples/01_hello.cu`` ，"分配 → 拷贝 → 计算 → 回收"的完整流程见 ``examples/02_vector_add.cu`` ，错误检查宏见 ``examples/common.cuh`` ，事件计时见 ``examples/03_event_timing.cu`` ，多流流水线见 ``examples/04_streams_pipeline.cu`` ，driver API 见 ``examples/12_driver_api.cu`` ，统一内存与内存池见 ``examples/24_unified_memory.cu`` 与 ``examples/25_malloc_async.cu`` 。
+
 CUDA API
 ------------
 
@@ -19,6 +30,16 @@ kernel在调用时必须通过 ``<<<grid, block>>>`` 来指定kernel所使用的
 性能分析建议使用 ``nsys`` 做整体时间线分析、``ncu`` 做单个 kernel 的瓶颈分析（``nvprof`` 已废弃，用法见 :doc:`performance`）。
 
 + `CUDA 深入理解threadIdx <https://www.cnblogs.com/zzzsj/p/14866103.html>`_
+
+**什么时候用**
+
+这一节只是把后面所有内容都要用到的三个词定下来。写 kernel 时真正要决定的只有两件事：``block`` 里放多少线程、 ``grid`` 里放多少 ``block`` 。判据来自它们各自的影响面——block 大小决定 occupancy 与 shared memory 预算，grid 大小决定覆盖多少数据。没有头绪时先取 ``block = 256`` 、 ``grid = (n + block - 1) / block`` ，跑通之后再按 :doc:`basics` 的 occupancy 一节调整。
+
+常见误用：
+
++ 把 ``block`` 当成硬件执行单元。原因：实际调度单位是 warp（32 个线程），block 只是 shared memory 与 ``__syncthreads()`` 的作用域，按"一个 block 占满一个 SM"估算性能必然算错。
++ 为了"更并行"把 ``blockDim`` 开到 1024。原因：occupancy 常被寄存器和 shared memory 卡住，线程开满会挤掉同时驻留的 block 数，见 :doc:`basics` 的 occupancy 一节。
++ 以为同一 grid 内的 ``block`` 之间能直接读彼此的数据。原因：不同 block 可能不在同一时刻驻留，跨 block 共享必须落到全局内存并配合同步或原子，见 :doc:`memory_model` 。
 
 runtime API 与 driver API 的取舍
 ````````````````````````````````````````````````
@@ -68,6 +89,19 @@ runtime API 与 driver API 的取舍
 
 另一个实际会踩的坑：``cuModuleLoad`` 传入 PTX 时由驱动做 JIT，要求 **驱动版本不低于编译该 PTX 的 toolkit**。版本落后时会报 ``the provided PTX was compiled with an unsupported toolchain`` ，此时改用 ``nvcc -cubin`` 生成的 cubin，或把 toolkit 与驱动对齐。
 
+**什么时候用**
+
+判据是"kernel 是否在编译期就确定"。kernel 随程序一起编译链接的，一律用 runtime API；只有在需要按需加载（插件式架构、用户自定义算子、JIT 编译用户代码）、要接管上下文与模块的生命周期、或要用 runtime 没有暴露的底层接口（VMM、跨进程共享）时才动用 driver API。两者的执行路径是同一套，别为了"更底层更快"去改写——没有这种收益。
+
+常见误用：
+
++ 调了 ``cuInit`` 就直接用 ``cuMemAlloc`` 之类接口。原因：driver API 没有隐式上下文，返回的往往是 ``CUDA_ERROR_INVALID_CONTEXT`` ，必须先 ``cuCtxCreate`` 或 ``cuDevicePrimaryCtxRetain`` 并 ``cuCtxSetCurrent`` 。
++ 自建 driver 上下文之后又混用 ``cudaMalloc`` 。原因：runtime API 用的是它自己隐式创建的主上下文，两块上下文互不可见，指针跨上下文使用等于非法访问；要和 runtime 共用，得用 ``cuDevicePrimaryCtxRetain`` 取主上下文。
++ 把 ``cuLaunchKernel`` 的 ``args`` 数组指向已经离开作用域的局部变量。原因：参数按 ``void*`` 数组在 kernel 真正执行时才解引用，生命周期不够长时读到的是垃圾，表现为结果偶尔对、偶尔错。
++ 用驱动加载 PTX 就以为和 runtime 等价。原因：PTX 不是机器码，首次运行要在目标卡上 JIT，启动变慢，且受上文那条驱动版本限制。
+
+完整流程（context / module / 运行时加载 cubin）见 ``examples/12_driver_api.cu`` ，它加载的 ``examples/driver_kernel.cu`` 只编成 cubin、不是独立示例。
+
 CUDA程序和编译
 ````````````````````````````````````````````````
 
@@ -79,6 +113,19 @@ CUDA源文件中可以同时包含host代码和device代码，nvcc首先将devic
 #. 将host代码中调用kernel函数的地方（即 ``<<<...>>>``）替换为相应的CUDA runtime接口，以从 ``PTX`` 或者 ``cubin`` 中加载和执行各个编译后的kernel函数。
 
 .. [#compile_workflow] https://docs.nvidia.com/cuda/cuda-c-programming-guide/#compilation-workflow
+
+**什么时候用**
+
+平时不需要关心这条流水线：``nvcc main.cu -o main`` 或 ``examples/Makefile`` 里的规则就够。值得回头看它的场合只有三个——换卡后报架构相关的错、要发布能跑多种卡的二进制、以及怀疑某个修饰符或编译选项没生效（那就直接看 SASS）。
+
+常见误用：
+
++ 以为 nvcc 只产出一份机器码。原因：默认结果是 fatbin，里面同时打包 SASS 与 PTX，运行时按设备挑一个；不理解这点就读不懂 ``no kernel image`` 这类报错。
++ 把 ``.cu`` 交给 ``g++`` 编译。原因：``<<<grid, block>>>`` 是 nvcc 的语法扩展，g++ 不认识，必须由 nvcc（或 clang 的 CUDA 前端）驱动整条流水线。
++ 只留 ``-ptx`` 就发布。原因：PTX 要在目标机上现场编成 SASS，首次启动变慢，还要求驱动不落后于编译它的 toolkit。
++ 调试时加了 ``-G`` 却没去掉。原因：``-G`` 关优化并插入调试代码，kernel 会慢一个量级，这时 profile 出来的瓶颈全是假的。
+
+编译选项的实际影响见 :doc:`performance` ；一次编完所有示例用 ``make -C examples`` ，规则在 ``examples/Makefile`` 里。
 
 
 编译CUDA程序的cmake文件
@@ -109,6 +156,19 @@ CUDA源文件中可以同时包含host代码和device代码，nvcc首先将devic
 
 注意：编译CUDA程序时要根据 ``compute capability`` 设置匹配的目标架构（如 RTX 4060 为 ``sm_89``）。架构不匹配时可能出现 ``no kernel image is available for execution on the device``，或者旧架构无法使用新架构专有指令。可以用 ``-arch=native`` 让 nvcc 自动检测本机架构。
 
+**什么时候用**
+
+单文件实验不必上 CMake，一行 ``nvcc`` 更省事。一旦要链接 cuBLAS / CUB、有多个源文件和头文件、或者要让别人在另一台机器上构建，就该用 CMake：``enable_language(CUDA)`` 之后 nvcc 的调用细节（分离 host/device 代码、传递 ``-arch`` 、链接 ``cudart`` ）都由 CMake 负责，比手写命令更不容易漏。示例目录用的是纯 nvcc 的 ``examples/Makefile`` ，两相对照可以看出哪些事情是在手工补 CMake 自动做的那部分。
+
+常见误用：
+
++ 只写 ``project(cuda_test CXX)`` 而漏了 ``enable_language(CUDA)`` 。原因：``.cu`` 会被当成未知扩展名忽略，最后表现为链接时缺 kernel 符号。
++ 不设 ``CMAKE_CUDA_ARCHITECTURES`` 。原因：CMake 不会替你猜目标 GPU，新版本会报 CMP0104 相关的配置错误，旧行为则落回一个很老的默认架构，运行时 ``no kernel image`` 。
++ 在 ``target_compile_options`` 里手写 ``-arch=sm_89`` ，同时又设了 ``CMAKE_CUDA_ARCHITECTURES`` 。原因：两套架构选项同时下发，实际生效哪一个取决于顺序，出问题时极难判断。
++ 用 ``file(GLOB SRC *.cu)`` 之后新增源文件却不重新 configure。原因：GLOB 只在配置阶段求值一次，CMake 不会因为磁盘上多了文件就自动重跑。
+
+需要链接的库怎么找见 :doc:`libraries` ；``find_package(CUDAToolkit)`` 导出的目标名以 ``CUDA::`` 开头（如 ``CUDA::cublas`` 、``CUDA::cudart`` ）。
+
 CUDA数据类型扩展
 ````````````````````````````````````````````````
 
@@ -118,6 +178,18 @@ CUDA数据类型扩展
 + ``nv_bfloat16`` ：定义在 ``cuda_bf16.h`` 头文件中
 
 参考：https://docs.nvidia.com/cuda/cuda-math-api/
+
+**什么时候用**
+
+这些类型不是"更省空间的 float"，而是和 Tensor Core、显存带宽绑在一起的：只有当访存或算力已经被带宽/指令吞吐卡住、且精度容得下误差时才值得换；常规做法是低精度存数据、 ``float`` 累加。
+
+常见误用：
+
++ 沿用 ``sizeof(float)`` 给半精度缓冲算字节数。原因：``half`` 只有 2 字节，按 4 算会让缓冲区翻倍、步长全错，读出来的是一片错位数据。
++ 直接把 ``__half`` 交给设备侧 ``printf`` 或与 ``float`` 混算。原因：半精度没有可变参数提升，转换要显式写 ``__half2float`` / ``__float2half`` ，否则打印出乱码或凭空多出一串转换指令。
++ 用 ``nv_bfloat16`` 保存需要精度的中间结果。原因：bf16 的尾数只有 7 位（比 fp16 更少），只是动态范围和 ``float`` 一致，大数吃小数会比预期严重得多。
+
+吞吐与精度的对照见 ``examples/19_tensorcore_tf32.cu`` （同一份输入上跑 FP32 / TF32 / FP16）；``half`` 相关的数学函数与 SIMD 指令见 :doc:`examples` 的 CUDA intrinsics 一节，Tensor Core 的用法见 :doc:`advanced` 。
 
 
 CUDA函数和变量修饰符
@@ -141,6 +213,19 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
 + ``__shared__`` ：用来定义共享内存变量
 + ``__constant__`` ：用来定义常量内存
 + ``thread_local`` 变量，定义在kernel函数内，被线程私有。
+
+**什么时候用**
+
+修饰符回答的是两个"能不能"：这个函数能不能在 kernel 里被调用（看 ``__device__`` ），以及这个变量住在哪块内存（看是 ``__device__`` 、 ``__shared__`` 还是 ``__constant__`` ）。判据很机械——设备侧要调的实现必须带 ``__device__`` ，两侧共用的实现写 ``__host__ __device__`` ，主机侧发起、设备侧执行的写 ``__global__`` 。实在拿不准就先写 ``__host__ __device__`` ，让编译器在两边都检查一遍。
+
+常见误用：
+
++ 在 ``__device__`` 或 ``__global__`` 里用 ``std::vector`` 、``std::string`` 这类主机设施。原因：设备侧只有 C++ 的一个子集，标准库容器不可用；设备侧输出只有 CUDA 自带的 ``printf`` 。
++ 在 kernel 里给 ``__constant__`` 变量赋值。原因：常量内存对 kernel 只读，内容必须由主机用 ``cudaMemcpyToSymbol`` 写入。
++ 写了 ``__device__`` 函数又从主机调用。原因：它只被编进设备代码，主机侧链接期直接找不到符号，两边都要用得显式写 ``__host__ __device__`` 。
++ 给 kernel 加 ``__host__`` 、写成类的成员函数、或让它带返回值。原因：``__global__`` 与 ``__host__`` 互斥，且 kernel 的调用约定要求返回 ``void`` 、不能是成员函数。
+
+``__shared__`` 与 ``__constant__`` 的物理位置和访问代价见 :doc:`basics` 的内存层次一节；修饰符对生成代码的影响见 :doc:`performance` 。
 
 常用内置变量
 ````````````````````````````````````````````````
@@ -178,6 +263,18 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
     #endif /* __cplusplus */
     };
 
+**什么时候用**
+
+kernel 里唯一可靠的"我是谁"就是这几个内置变量：``gridDim`` 与 ``blockDim`` 用来算总量和边界，``blockIdx`` 与 ``threadIdx`` 用来算本线程负责的那一个或多个元素。多维度下要记住 ``x`` 是最内层、相邻线程在 ``x`` 上相邻，索引顺序直接决定访存是否合并。
+
+常见误用：
+
++ 用 ``x`` 当行、``y`` 当列去索引二维数据。原因：同一个 warp 的线程会跨行跳而不是落在连续地址上，访存不合并，带宽可能掉一半以上（见 :doc:`basics` 的线程组织与索引一节）。
++ 算出 ``i = blockIdx.x * blockDim.x + threadIdx.x`` 就直接访存。原因：grid 是向上取整出来的，末尾会多出一批越界线程，必须 ``if (i < n)`` 挡掉，否则是随机出现的非法访存。
++ 拿 ``threadIdx.x - k`` 的结果当有符号数做循环下界。原因：``threadIdx`` 是无符号的，相减为负会回绕成很大的正数，循环条件恒假或整段跳过。
+
+索引与边界的完整写法见 ``examples/02_vector_add.cu`` ，把线程数与数据规模解耦的写法见 ``examples/13_grid_stride.cu`` 。
+
 访存与编译提示修饰符
 ````````````````````````````````````````````````
 
@@ -199,6 +296,19 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
         }
     }
 
+**什么时候用**
+
+判据是"先 profile、再动手"：这几条都不改变语义，只是在"编译器愿不愿意做优化"之间选边。``__restrict__`` 判断成本最低，只要指针确实不重叠就该加；``__launch_bounds__`` 等 ``-Xptxas -v`` 显示寄存器用量把 occupancy 卡住了再加；``__align__`` 只在你手动切分指针、准备做向量化访存时才需要。
+
+常见误用：
+
++ 给可能别名的指针（同一块内存从两个参数传进来）也加 ``__restrict__`` 。原因：这是对编译器的承诺，承诺为假时它会合法地重排、合并读写，于是 ``-O0`` 下正确、 ``-O2`` 下算错。
++ 把 ``__launch_bounds__`` 的第二个参数（每 SM 最少驻留 block 数）往大里写。原因：编译器为了达标会压低寄存器用量，溢出到本地内存，访存代价远高于多占几个寄存器。
++ 以为手动加 ``__ldg`` 就能提速。原因：现代 nvcc 对 ``const __restrict__`` 指针已经自动走只读路径，手写通常没有额外收益——它补的是信息，不是更强的缓存策略。
++ 把 ``float4`` 指针指向手动偏移过的地址。原因：向量类型要求 16 字节对齐，偏移量不是 16 的倍数会得到 ``misaligned address`` 或悄悄退化成多次标量访问（见 :doc:`memory_management` 的对齐、超额分配与 OOM 一节）。
+
+实测收益见 :doc:`performance` 的访存优化与 shared memory 两节；``examples/13_grid_stride.cu`` 用 ``__restrict__`` 加 ``float4`` 把带宽推到峰值附近，``examples/06_matmul_tiled.cu`` 是 ``__shared__`` 分块的标准写法。
+
 设备管理API
 ````````````````````````````````````````````````
 
@@ -210,6 +320,25 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
     __host__            cudaError_t cudaSetDevice(int device)
     __host__ __device__ cudaError_t cudaDeviceSynchronize(void)
     __host__            cudaError_t cudaDeviceReset(void)
+
+**什么时候用**
+
+单卡、单线程的程序可以一次都不调这些函数：首次调用任何 runtime API 时会隐式初始化，并落在 0 号卡上。需要动手的是三种情况：
+
++ **多卡**：每块卡上的对象（显存、stream、event、module）都必须在"那块卡是当前设备"时创建，所以进入另一块卡的地盘前要先 ``cudaSetDevice``
++ **多线程**：当前设备是 **主机线程局部** 的状态。父线程设过的卡，新建的线程继承不到，线程池里的 worker 第一次用 GPU 时必须自己 ``cudaSetDevice`` ，否则整批线程会一起挤在默认设备上
++ **按卡特性定参数**：SM 数、显存大小、compute capability 只能用 ``cudaGetDeviceProperties`` 在运行时读，写死到代码里换台机器就失配
+
+``cudaDeviceSynchronize`` 与 ``cudaDeviceReset`` 的用途完全不同：前者是"等整设备上所有流干完"，性能敏感路径上应尽量避免（见 :doc:`async` ）；后者销毁上下文，之后所有指针、stream、event 一并失效，只在进程收尾或要在同一进程内重置 GPU 状态时用。
+
+常见误用：
+
++ 线程池里的线程直接 ``cudaMalloc`` 却不先 ``cudaSetDevice`` 。原因：当前设备是线程局部状态，新线程从"未设置"重新开始，runtime 会把它落到默认设备，于是所有线程抢同一张卡。
++ ``cudaDeviceReset`` 之后继续用旧的指针或 stream。原因：reset 销毁了整个上下文，上下文里的资源全部失效，后续调用返回错误、解引用则直接崩。
++ 把 A 卡分配的指针拿到 B 卡上用。原因：显存指针绑定在分配它的设备上，没开 peer access 时是非法访问；UVA 下"能跑"但走的是 PCIe 慢路径（见 :doc:`advanced` 的多 GPU 编程一节）。
++ 把 ``cudaGetDeviceProperties`` 读到的 ``multiProcessorCount`` 抄成常量去算 grid。原因：SM 数随型号变化（本机 RTX 4060 Laptop 是 24），换卡后 occupancy 直接减半，grid 尺寸应当在运行时按读到的值算。
+
+设备属性的完整打印见 ``examples/01_hello.cu`` ，多卡枚举与跨卡 ``cudaSetDevice`` 的用法见 ``examples/20_multi_gpu.cu`` 。
 
 内存管理API
 ````````````````````````````````````````````````
@@ -295,6 +424,28 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
 
 这张表只是接口层面的选择，几种分配方式的实际代价、预取与建议（``cudaMemPrefetchAsync`` / ``cudaMemAdvise`` ）、内存池的回收策略以及对齐与 OOM 的处理见 :doc:`memory_management` 。
 
+**什么时候用 / 怎么选**
+
+判据只有两条：这块缓冲会不会成为瓶颈，以及谁需要访问它。
+
++ 只在 GPU 上用、访问模式固定 → ``cudaMalloc`` ，绝大多数数组属于这一类
++ 主机缓冲要参与异步拷贝 → ``cudaMallocHost`` / ``cudaHostAlloc`` ，启动时分配一次、长期复用
++ 数据结构复杂、开发期想先跑通、规模不确定 → ``cudaMallocManaged`` ，把"漏一次拷贝"这类 bug 从代码里消掉
++ 热循环里反复申请释放 → ``cudaMallocAsync`` ，按 stream 从池里切分，避开设备级同步与碎片
++ 二维数组或图像 → ``cudaMallocPitch`` ，保证每行起始地址对齐
+
+但先提醒一句：真正决定性能的是"少搬几次"，不是"用哪个 malloc"。分配方式选错最多让你损失重叠的机会，搬运量选错则是白花带宽。
+
+常见误用：
+
++ 用 ``std::vector::data()`` 配 ``cudaMemcpyAsync`` 。原因：pageable 内存不能直接 DMA，驱动会偷偷中转并卡住主机，异步语义丢失，多流流水线一条都重叠不起来（见 :doc:`memory_management` 的 page-locked 主机内存一节）。
++ 在 A 流用 ``cudaMallocAsync`` 分配、立刻拿到 B 流上用。原因：池的分配与回收都按 stream 顺序生效，跨流复用之前必须用 ``cudaStreamWaitEvent`` 建立顺序，否则偶发读到已被回收的块。
++ 调用 ``cudaMemcpyToSymbol`` 时传 ``&symbol`` 。原因：这个接口要的是符号变量本身而不是它的地址（与 ``cudaMemcpy`` 相反），写错要么返回 ``invalid argument`` ，要么把数据拷到别处。
++ ``cudaMemcpy`` 的 ``kind`` 写反（该 D2H 却写 H2D）。原因：``kind`` 只决定搬运方向，指针类型不做校验，于是不报错、主机侧数据根本没更新；有条件就用 ``cudaMemcpyDefault`` 让统一虚拟地址自动判断。
++ 在热循环里 ``cudaFree`` 再 ``cudaMalloc`` 。原因：传统实现的两个调用都会做设备级同步并可能触发碎片整理，每轮多出毫秒级停顿，频繁申请释放应该换内存池（见 :doc:`memory_management` 的内存池一节）。
+
+可运行版本：page-locked 缓冲与重叠效果见 ``examples/04_streams_pipeline.cu`` ，统一内存的页错误、``cudaMemPrefetchAsync`` 与 ``cudaMemAdvise`` 见 ``examples/24_unified_memory.cu`` ，内存池的分配开销见 ``examples/25_malloc_async.cu`` 。
+
 事件（Event）管理API
 ````````````````````````````````````````````````
 
@@ -309,6 +460,19 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
     __host__            cudaError_t cudaEventRecordWithFlags(cudaEvent_t event, cudaStream_t stream = 0, unsigned int  flags = 0)
     __host__            cudaError_t cudaEventSynchronize(cudaEvent_t event)
 
+**什么时候用**
+
+event 只有两个用途，判据也随之分两条。要 **计时** ，也就是测某段所在的流花了多久：用默认创建方式的 event 配 ``cudaEventElapsedTime`` ，它的分辨率约 0.5 µs，所以短 kernel 必须循环多次取平均。要 **传顺序** ，也就是让 B 流等 A 流的某个位置：用 ``cudaEventCreateWithFlags`` 加 ``cudaEventDisableTiming`` ，更轻量，也不该去读它的时间。
+
+常见误用：
+
++ 没 ``cudaEventSynchronize`` 就读 ``cudaEventElapsedTime`` 。原因：event 记录在流里，未完成时读到的时间戳不是最终值，耗时偏小且每次都不一样。
++ 给一个几微秒的 kernel 只计一次时。原因：事件本身有约 0.5 µs 分辨率，再加首次 launch 与缓存未命中的开销，测出来的数比 kernel 本身还大，必须先预热再取平均（见 :doc:`performance` 的程序耗时统计一节）。
++ 用 ``cudaEventQuery`` 轮询等结果。原因：它是非阻塞查询，轮询会空转占满一个 CPU 核；等待要用 ``cudaEventSynchronize`` 。
++ 创建了 event 却从不 ``cudaEventDestroy`` 。原因：event 是驱动对象，不会随 stream 销毁自动回收，长跑程序会缓慢泄漏。
+
+计时的标准写法和"用 event 建立跨流依赖"的用法见 :doc:`async` ，可运行版本是 ``examples/03_event_timing.cu`` 与 ``examples/21_stream_priority.cu`` 。
+
 流（Stream）管理API
 ````````````````````````````````````````````````
 
@@ -321,6 +485,22 @@ kernel函数中对C++语言标准的支持见：https://docs.nvidia.com/cuda/cud
     __host__            cudaError_t cudaStreamQuery(cudaStream_t stream)
     __host__            cudaError_t cudaStreamSynchronize(cudaStream_t stream)
     __host__ __device__ cudaError_t cudaStreamWaitEvent(cudaStream_t stream, cudaEvent_t event, unsigned int  flags = 0)
+
+**什么时候用**
+
+只有"需要两件事同时发生"时才建流。CUDA 明确列出四类可以真正并发的活动：**主机端计算**、**设备端的 kernel 执行**、**主机与设备之间的数据拷贝**、**设备内部与设备之间的拷贝**。能从中挑出两件分别放进不同流，才有收益；把同一个 kernel 拆到多条流上不会更快——它本来就占满 SM。流数也不必多，够覆盖"能同时驻留的拷贝数 + 让 SM 饱和的 block 数"就行（本机 4 条足够，见 :doc:`async` 的多流流水线一节）。
+
+写的时候必须记住默认流的隐式同步：没有显式指定 stream 的操作都进 legacy 默认流，而默认流与 **所有其他流** 之间互相等待。只要有一条操作落在默认流上，多流就白建了。三种解法：创建流时加 ``cudaStreamNonBlocking`` 、编译时加 ``--default-stream per-thread`` 、或在 include 之前定义 ``CUDA_API_PER_THREAD_DEFAULT_STREAM`` （后两者的差别见 :doc:`async` 的 stream 语义一节）。
+
+常见误用：
+
++ 建了 4 条流，拷贝却还在用 ``cudaMemcpy`` 。原因：同步版拷贝会阻塞主机并等前面所有工作，它一个人就把时间线拉直了，用 ``cudaMemcpyAsync`` 配 page-locked 内存才有重叠。
++ 用 ``cudaStreamCreate`` 建的流与默认流混用。原因：legacy 默认流与所有流之间有隐式同步，两边的任务永远首尾相接；库代码里应当用 ``cudaStreamCreateWithFlags(..., cudaStreamNonBlocking)`` 。
++ 以为 ``cudaStreamWaitEvent`` 会阻塞主机。原因：它只在流之间建立顺序，主机照常往下跑，后面立刻去读结果会读到旧数据。
++ 多个主机线程往同一条 stream 提交。原因：stream 只保证内部按提交顺序执行，不保证多个提交者之间的先后，结果会偶发错；惯例是一个线程管一条（或一组）流。
++ 在 stream capture 期间调用同步 API 或同步拷贝。原因：capture 要把调用录成图而不是真的执行，``cudaStreamSynchronize`` 这类同步操作会让 capture 直接失败，需要拷贝就用 ``cudaMemcpyAsync`` （见 :doc:`async` 的 CUDA Graph 一节）。
+
+流水线能拿到多少收益、瓶颈在哪见 :doc:`async` ；可运行版本是 ``examples/04_streams_pipeline.cu`` 、``examples/21_stream_priority.cu`` 和 ``examples/17_cuda_graph.cu`` 。
 
 错误处理API
 ````````````````````````````````````````````````
@@ -385,6 +565,20 @@ CUDA runtime API 通过返回值报告错误，但 kernel launch 是异步的，
 + 再用 ``compute-sanitizer --tool memcheck ./app`` 查越界和非法访问，``--tool racecheck`` 查 shared memory 竞态，``--tool initcheck`` 查未初始化读取
 + 性能问题不要用 sanitizer（会拖慢几个数量级），直接上 ``ncu`` （见 :doc:`performance`）
 
+**什么时候用**
+
+判据是"这次调用会不会失败、失败了我要不要立刻知道"。所有返回 ``cudaError_t`` 的 API 都该检查，漏掉一个就多一次静默的错误结果；kernel launch 是特例，它返回 ``void`` ，必须自己 ``cudaGetLastError()`` 。再往下要分清错误发生在哪一层：**启动参数错** （如 ``invalid configuration argument`` ）在 launch 当场返回；**执行期错误** （非法访存、崩溃）被记在上下文里，要等下一次同步或下一个无关 API 才浮出来。调试期再叠两件工具——``CUDA_LAUNCH_BLOCKING=1`` 把异步错误钉到具体那次 launch，``compute-sanitizer`` 找越界与竞态；生产路径上不要留 ``CUDA_LAUNCH_BLOCKING`` （见本章环境变量一节）。
+
+常见误用：
+
++ 只查 launch 不查同步。原因：执行期错误是粘滞的，要等后续的同步点才返回，报错位置和真正出错的 kernel 能差好几屏，于是去改一个无辜的函数。
++ 既不调 ``cudaGetLastError`` 也不看返回值。原因：粘滞错误（如非法访存）在显式清除之前会一直复现，后续每个 API 都返回同一个错误码，很容易误判成新问题。
++ 在性能敏感的循环里用 ``cudaDeviceSynchronize`` 当"保险"。原因：它等整设备上的所有流，多流重叠全部失效；只想检查启动错误的话 ``cudaGetLastError`` 就够了（见 :doc:`async` ）。
++ 用 sanitizer 查"为什么慢"。原因：它会让程序慢几个数量级，时间全是插桩开销，性能问题应该交给 ``ncu`` / ``nsys`` （见 :doc:`performance` 的性能分析工具一节）。
++ 只打印 ``cudaGetErrorString`` 就收工。原因：字符串只告诉你错误类别（非法访存），不告诉你在哪一行；定位要靠 ``CUDA_LAUNCH_BLOCKING`` 加 ``compute-sanitizer`` 的组合。
+
+统一检查宏的实现在 ``examples/common.cuh`` （``CUDA_CHECK`` / ``CUDA_CHECK_LAST``），``examples/`` 下的所有示例都用它。
+
 CUDA环境变量
 ````````````````````````````````````````````````
 
@@ -396,6 +590,19 @@ CUDA环境变量
 其他环境变量参考相应文档 [#cuda_env]_。
 
 .. [#cuda_env] https://docs.nvidia.com/cuda/cuda-c-programming-guide/#env-vars
+
+**什么时候用**
+
+这些开关适合在命令行临时加一次，不适合写进程序或长期挂在环境里。判据是：**隔离与排错用环境变量，性能与正确性不该依赖环境变量**。CI 或容器里用 ``CUDA_VISIBLE_DEVICES`` 把卡分给不同进程；排错时临时 ``CUDA_LAUNCH_BLOCKING=1`` ；要保证卡号和 ``nvidia-smi`` 一致就设 ``CUDA_DEVICE_ORDER=PCI_BUS_ID`` 。
+
+常见误用：
+
++ 为了"稳定"长期开着 ``CUDA_LAUNCH_BLOCKING=1`` 。原因：它让每次 launch 都同步，异步拷贝与多流重叠全部消失，性能会断崖式下降，这个变量只该在定位错误时出现。
++ 按 ``nvidia-smi`` 的编号设 ``CUDA_VISIBLE_DEVICES`` 却发现选错了卡。原因：CUDA 默认按性能排序（FASTEST_FIRST）枚举设备，未必等于 PCI 顺序；设 ``CUDA_DEVICE_ORDER=PCI_BUS_ID`` 才能和 ``nvidia-smi`` 对齐。
++ 以为 ``CUDA_VISIBLE_DEVICES`` 能限制显存占用。原因：它只做可见性过滤并重排编号，不限制任何资源；限显存要用 MIG 或 MPS 配额。
++ 计时前不预热就抱怨"第一次 kernel 特别慢"。原因：CUDA 12 起模块默认懒加载，首次 launch 才真正加载并 JIT，之后才进入稳定状态（预热为什么必要见 :doc:`performance` 的程序耗时统计一节）。
+
+与 ``nvidia-smi`` 的对照、以及安装时要设的 ``PATH`` / ``LD_LIBRARY_PATH`` 见 :doc:`intro` ；多进程多卡隔离的实践见 :doc:`advanced` 的多 GPU 编程一节。
 
 NVCC
 --------
