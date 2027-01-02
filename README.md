@@ -1,6 +1,6 @@
 # CUDA 编程实战
 
-CUDA 开发环境、执行模型、API、NVCC、示例、性能优化、常用库与多 GPU 编程实践。
+CUDA 开发环境、执行模型、API、NVCC、内存管理、异步执行与并发、示例、性能优化、常用库与多 GPU 编程实践。
 
 在线文档：<https://noisystreet.github.io/cuda-programming/>
 
@@ -11,10 +11,13 @@ CUDA 开发环境、执行模型、API、NVCC、示例、性能优化、常用�
 | `source/intro.rst` | 简介、CUDA 软件栈、Linux/Windows 环境配置与验证 |
 | `source/basics.rst` | 执行模型（grid/block/warp）、线程索引、grid-stride、occupancy |
 | `source/api.rst` | Runtime/Driver API、内存管理、NVCC 编译选项与产物 |
-| `source/examples.rst` | 示例索引：向量加法、分块矩阵乘、归约、原子操作、多流流水线等 |
+| `source/memory_management.rst` | 内存管理进阶：pinned 内存、统一内存、内存池、VMM、对齐与 OOM |
 | `source/memory_model.rst` | 内存层级、一致性模型、`__syncthreads`/fence、warp 原语 |
+| `source/async.rst` | 隐式同步点、stream 语义、event、流优先级、多流流水线、CUDA Graph |
+| `source/examples.rst` | 示例索引：向量加法、分块矩阵乘、归约、原子操作、warp 原语等 |
 | `source/performance.rst` | 性能分析工具、访存优化、bank conflict、指令级优化 |
-| `source/advanced.rst` | Tensor Core、多 GPU、NCCL、CUDA Graph 等进阶主题 |
+| `source/libraries.rst` | 常用库实战：cuBLAS、CUB、Thrust，以及何时自己写 |
+| `source/advanced.rst` | Tensor Core、PTX 与内联汇编、多 GPU、NCCL |
 | `source/appendix.rst` | 常用库速查、环境变量与外部参考资料 |
 
 ## 示例

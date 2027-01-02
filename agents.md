@@ -7,7 +7,7 @@
 一本面向实战的中文 CUDA 教程，用 reStructuredText 编写、Sphinx 构建，线上托管在 GitHub Pages。
 
 - 目标读者：会 C++、想系统掌握 CUDA 编程与性能优化的开发者
-- 内容边界：开发环境、执行模型、Runtime/Driver API、NVCC 编译、内存模型与同步原语、性能优化、常用库与多 GPU
+- 内容边界：开发环境、执行模型、Runtime/Driver API、NVCC 编译、内存管理与内存池、内存模型与同步原语、异步执行与多流、性能优化、常用库（cuBLAS/CUB/Thrust）与多 GPU
 - 不深入的内容：编译器与驱动的内部机制（见工作区的 `deep_dive_into_cuda`）、GPU 硬件微架构（见 `gpu_internal`）
 - 环境基线：Linux x86-64、CUDA Toolkit 12.x/13.x、`sm_89`（Ada Lovelace，RTX 4060 Laptop）
 - 线上地址：<https://noisystreet.github.io/cuda-programming/>
@@ -21,16 +21,19 @@ cuda-programming/
 │   ├── intro.rst              # 简介与环境配置
 │   ├── basics.rst             # 执行模型与基础概念
 │   ├── api.rst                # API 与 NVCC 编译选项
-│   ├── examples.rst           # 示例索引（正文代码全部来自 examples/）
+│   ├── memory_management.rst  # 内存管理进阶（pinned/UM/池/VMM）
 │   ├── memory_model.rst       # 内存模型与同步原语
+│   ├── async.rst              # 异步执行与并发（stream/event/graph）
+│   ├── examples.rst           # 示例索引（正文代码全部来自 examples/）
 │   ├── performance.rst        # 性能分析与优化
+│   ├── libraries.rst          # 常用库实战（cuBLAS/CUB/Thrust）
 │   ├── advanced.rst           # 进阶主题
 │   ├── appendix.rst           # 附录（速查与外部资料）
 │   ├── conf.py                # Sphinx 配置
 │   └── _static/               # custom.css 与 mermaid 图（*.mmd）
 ├── examples/                  # 可编译运行的示例，唯一代码来源
 │   ├── common.cuh             # CUDA_CHECK / CUDA_CHECK_LAST 等公共宏
-│   ├── 01_hello.cu … 20_multi_gpu.cu
+│   ├── 01_hello.cu … 25_malloc_async.cu
 │   ├── driver_kernel.cu       # 只编成 cubin，供 12_driver_api 加载
 │   └── Makefile               # nvcc 构建规则，产物在 examples/bin/
 ├── Makefile                   # 文档构建与质量门禁
@@ -70,7 +73,7 @@ python3 web/build_all.py --only cuda-programming
    ```
    优先用 `:start-at:` / `:end-before:` 这类文本锚点而不是 `:lines:` 行号，改代码时不会悄悄错位；找不到锚点时 Sphinx 会直接报错，这正是我们要的行为。
 3. **正文中的教学性伪代码是例外**。仅当片段无法从 `examples/` 中原样取出（省略了无关上下文、或纯示意）时，才用 `.. code-block:: cuda`，并在紧邻正文里注明它不是可运行代码。
-4. **新增示例必须可编译运行**。文件名形如 `NN_name.cu`，`main()` 里要有结果校验并打印 `PASS`/`FAIL`，失败返回非 0；同时在 `source/examples.rst` 对应小节里用 `literalinclude` 引用。
+4. **新增示例必须可编译运行**。文件名形如 `NN_name.cu`，`main()` 里要有结果校验并打印 `PASS`/`FAIL`，失败返回非 0；同时在 `source/examples.rst` 的示例一览表里登记，并在讲解它的章节（`examples.rst` 或对应专题章节）里用 `literalinclude` 引用。
 5. **示例必须通过 clang-format**（`.clang-format` 已固定风格），提交前跑 `make format`。
 6. **SEO 单一来源**：线上元数据（description / canonical / OG / Twitter / JSON-LD / sitemap）由 `.github/workflows/docs.yml` 里的共享 action `noisystreet/noisystreet.github.io/.github/actions/seo` 统一注入。**不要**在 `source/_templates/` 里再写 `layout.html`，也不要在 `conf.py` 里挂 sitemap 钩子 —— 两套并存会产生重复 meta 标签。要改文案，改 action 的 `description` 入参。
 7. **不改生成产物**：`build/`、`examples/bin/`、`_site/` 都是产物，已在 `.gitignore` 中忽略。
