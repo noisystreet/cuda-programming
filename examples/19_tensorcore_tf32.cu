@@ -186,13 +186,14 @@ int main() {
             max_rel =
                 std::max(max_rel, diff / std::max(1.0, std::fabs(h_ref[i])));
         }
-        std::printf(
-            "%-12s %8.3f ms  %7.2f TFLOPS  max-abs %.3e  max-rel %.3e\n", name,
-            ms, flops / (ms * 1e9), max_abs, max_rel);
+        std::cout << std::format("{:<12} {:8.3f} ms  {:7.2f} TFLOPS  max-abs "
+                                 "{:.3e}  max-rel {:.3e}\n",
+                                 name, ms, flops / (ms * 1e9), max_abs,
+                                 max_rel);
         return max_rel;
     };
 
-    std::printf("M=N=K=%d, %d iters\n", kM, kIters);
+    std::cout << std::format("M=N=K={}, {} iters\n", kM, kIters);
     const double rel_fp32 =
         run([&] { matmul_fp32<<<grid, block>>>(d_a, d_b, d_c, kM, kN, kK); },
             "fp32");
@@ -208,7 +209,7 @@ int main() {
     // 门槛只用来确认"误差在各自格式的预期量级内"，不是精度标准：
     // fp32 应在 1e-6 以下，tf32/fp16 的 10 位尾数对应 1e-3 量级
     const bool ok = rel_fp32 < 1e-5 && rel_tf32 < 5e-3 && rel_fp16 < 5e-3;
-    std::printf("precision sanity: %s\n", ok ? "PASS" : "FAIL");
+    std::cout << std::format("precision sanity: {}\n", ok ? "PASS" : "FAIL");
 
     CUDA_CHECK(cudaFree(d_a));
     CUDA_CHECK(cudaFree(d_b));

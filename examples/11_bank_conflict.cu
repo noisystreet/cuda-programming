@@ -63,9 +63,10 @@ int main() {
         column_sum<33><<<1, kLanes, kLanes * 33 * sizeof(float)>>>(d_out);
     });
 
-    std::printf("STRIDE=32 (32 路冲突): %.3f ms\n", conflict_ms);
-    std::printf("STRIDE=33 (无冲突):    %.3f ms\n", padded_ms);
-    std::printf("ratio:                 %.2fx\n", conflict_ms / padded_ms);
+    std::cout << std::format("STRIDE=32 (32 路冲突): {:.3f} ms\n", conflict_ms);
+    std::cout << std::format("STRIDE=33 (无冲突):    {:.3f} ms\n", padded_ms);
+    std::cout << std::format("ratio:                 {:.2f}x\n",
+                             conflict_ms / padded_ms);
 
     CUDA_CHECK(cudaFree(d_out));
     return 0;

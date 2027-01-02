@@ -46,7 +46,8 @@ int main() {
             break;
         }
     }
-    std::printf("Vector add (%d elements): %s\n", n, ok ? "PASS" : "FAIL");
+    std::cout << std::format("Vector add ({} elements): {}\n", n,
+                             ok ? "PASS" : "FAIL");
 
     CUDA_CHECK(cudaFree(d_a));
     CUDA_CHECK(cudaFree(d_b));

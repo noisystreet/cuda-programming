@@ -65,10 +65,12 @@ int main() {
     const double tiny_dev =
         device_avg_us([&] { tiny_kernel<<<1, kBlock>>>(d_out); }, kHostIters);
 
-    std::printf("空 kernel   : 主机提交 %6.2f us/次，连续 launch %6.2f us/次\n",
-                empty_host, empty_dev);
-    std::printf("单个 block  : 主机提交 %6.2f us/次，连续 launch %6.2f us/次\n",
-                tiny_host, tiny_dev);
+    std::cout << std::format(
+        "空 kernel   : 主机提交 {:6.2f} us/次，连续 launch {:6.2f} us/次\n",
+        empty_host, empty_dev);
+    std::cout << std::format(
+        "单个 block  : 主机提交 {:6.2f} us/次，连续 launch {:6.2f} us/次\n",
+        tiny_host, tiny_dev);
 
     // 同样的工作量，拆成 kBatch 次 launch 还是合成 1 次 launch
     const double split_us = device_avg_us(
@@ -81,11 +83,11 @@ int main() {
     const double merged_us =
         device_avg_us([&] { tiny_kernel<<<kBatch, kBlock>>>(d_out); }, 64);
 
-    std::printf("%d 个 block：拆成 %d 次 launch 共 %.3f ms，合并成 1 次 launch "
-                "共 %.3f ms，"
-                "相差 %.1fx\n",
-                kBatch, kBatch, split_us / 1000.0, merged_us / 1000.0,
-                split_us / merged_us);
+    std::cout << std::format(
+        "{} 个 block：拆成 {} 次 launch 共 {:.3f} ms，合并成 1 次 launch 共 "
+        "{:.3f} ms，相差 {:.1f}x\n",
+        kBatch, kBatch, split_us / 1000.0, merged_us / 1000.0,
+        split_us / merged_us);
 
     CUDA_CHECK(cudaFree(d_out));
     return 0;

@@ -89,11 +89,11 @@ int main() {
             break;
         }
     }
-    std::printf("Stream pipeline (%d streams, %d elements): %s\n", kStreams,
-                kTotal, ok ? "PASS" : "FAIL");
-    std::printf("single stream  %7.3f ms\n", one_ms);
-    std::printf("%d streams      %7.3f ms  (%.2fx)\n", kStreams, many_ms,
-                one_ms / many_ms);
+    std::cout << std::format("Stream pipeline ({} streams, {} elements): {}\n",
+                             kStreams, kTotal, ok ? "PASS" : "FAIL");
+    std::cout << std::format("single stream  {:7.3f} ms\n", one_ms);
+    std::cout << std::format("{} streams      {:7.3f} ms  ({:.2f}x)\n",
+                             kStreams, many_ms, one_ms / many_ms);
 
     for (int s = 0; s < kStreams; ++s) {
         CUDA_CHECK(cudaStreamDestroy(streams[s]));

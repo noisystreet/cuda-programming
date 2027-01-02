@@ -22,9 +22,9 @@ int main() {
     int pool_supported = 0;
     CUDA_CHECK(cudaDeviceGetAttribute(&pool_supported,
                                       cudaDevAttrMemoryPoolsSupported, device));
-    std::printf("memory pool supported=%d\n", pool_supported);
+    std::cout << std::format("memory pool supported={}\n", pool_supported);
     if (!pool_supported) {
-        std::printf("memory pool unsupported, skip verify\n");
+        std::cout << std::format("memory pool unsupported, skip verify\n");
         return 0;
     }
 
@@ -59,9 +59,11 @@ int main() {
     const double pool_us =
         std::chrono::duration<double, std::micro>(t3 - t2).count() / kRounds;
 
-    std::printf("cudaMalloc+cudaFree       %8.2f us/round\n", malloc_us);
-    std::printf("cudaMallocAsync+FreeAsync %8.2f us/round\n", pool_us);
-    std::printf("speedup: %.1fx\n", malloc_us / pool_us);
+    std::cout << std::format("cudaMalloc+cudaFree       {:8.2f} us/round\n",
+                             malloc_us);
+    std::cout << std::format("cudaMallocAsync+FreeAsync {:8.2f} us/round\n",
+                             pool_us);
+    std::cout << std::format("speedup: {:.1f}x\n", malloc_us / pool_us);
 
     // 3. 池里拿到的内存同样可以直接跑 kernel，校验一遍读写
     int* d_buf = nullptr;
@@ -80,11 +82,11 @@ int main() {
             break;
         }
     }
-    std::printf("pool memory verify=%s\n", ok ? "PASS" : "FAIL");
+    std::cout << std::format("pool memory verify={}\n", ok ? "PASS" : "FAIL");
 
     CUDA_CHECK(cudaFreeAsync(d_buf, stream));
     CUDA_CHECK(cudaStreamSynchronize(stream));
     CUDA_CHECK(cudaStreamDestroy(stream));
-    std::printf("overall: %s\n", ok ? "PASS" : "FAIL");
+    std::cout << std::format("overall: {}\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }

@@ -133,16 +133,18 @@ int main() {
 
     const double direct_per_round = direct_ms / kReplay;
     const double graph_per_round = graph_ms / kReplay;
-    std::printf("%d 个 stage × %d 轮\n", kStage, kReplay);
-    std::printf("逐个 launch：%8.3f ms，每轮 %.4f ms（%d 次 launch）\n",
-                direct_ms, direct_per_round, kStage);
-    std::printf("graph 重放  ：%8.3f ms，每轮 %.4f ms（1 次 graph launch）\n",
-                graph_ms, graph_per_round);
-    std::printf(
-        "每轮加速比：%.2fx；摊到每次 kernel launch：%.2f us -> %.2f us\n",
+    std::cout << std::format("{} 个 stage × {} 轮\n", kStage, kReplay);
+    std::cout << std::format(
+        "逐个 launch：{:8.3f} ms，每轮 {:.4f} ms（{} 次 launch）\n", direct_ms,
+        direct_per_round, kStage);
+    std::cout << std::format(
+        "graph 重放  ：{:8.3f} ms，每轮 {:.4f} ms（1 次 graph launch）\n",
+        graph_ms, graph_per_round);
+    std::cout << std::format(
+        "每轮加速比：{:.2f}x；摊到每次 kernel launch：{:.2f} us -> {:.2f} us\n",
         direct_per_round / graph_per_round, direct_per_round * 1000.0 / kStage,
         graph_per_round * 1000.0 / kStage);
-    std::printf("graph verify: %s\n", ok ? "PASS" : "FAIL");
+    std::cout << std::format("graph verify: {}\n", ok ? "PASS" : "FAIL");
 
     CUDA_CHECK(cudaGraphExecDestroy(exec));
     CUDA_CHECK(cudaFree(d_direct));

@@ -65,8 +65,8 @@ int main() {
     CUDA_CHECK(cudaGetDevice(&device));
     cudaDeviceProp prop{};
     CUDA_CHECK(cudaGetDeviceProperties(&prop, device));
-    std::printf(
-        "managedMemory=%d concurrentManagedAccess=%d pageableMemoryAccess=%d\n",
+    std::cout << std::format(
+        "managedMemory={} concurrentManagedAccess={} pageableMemoryAccess={}\n",
         prop.managedMemory, prop.concurrentManagedAccess,
         prop.pageableMemoryAccess);
 
@@ -106,11 +106,14 @@ int main() {
     const float advise_ms =
         time_ms([&] { sum_kernel<<<grid, kBlock>>>(a, kFloats, d_out); });
 
-    std::printf("gpu read, 含页错误迁移       %8.3f ms\n", fault_ms);
-    std::printf("gpu read, 数据已在显存       %8.3f ms\n", warm_ms);
-    std::printf("prefetch 回主机后再读        %8.3f ms\n",
-                after_prefetch_host_ms);
-    std::printf("advise(read-mostly)+prefetch %8.3f ms\n", advise_ms);
+    std::cout << std::format("gpu read, 含页错误迁移       {:8.3f} ms\n",
+                             fault_ms);
+    std::cout << std::format("gpu read, 数据已在显存       {:8.3f} ms\n",
+                             warm_ms);
+    std::cout << std::format("prefetch 回主机后再读        {:8.3f} ms\n",
+                             after_prefetch_host_ms);
+    std::cout << std::format("advise(read-mostly)+prefetch {:8.3f} ms\n",
+                             advise_ms);
 
     // 校验：把数据乘 2 后再求和，结果应为 2 * n（全程走 managed 指针）
     // 写之前先撤销 read-mostly 建议，否则驱动要额外处理副本失效
@@ -131,7 +134,7 @@ int main() {
             break;
         }
     }
-    std::printf("managed scale verify=%s\n", ok ? "PASS" : "FAIL");
+    std::cout << std::format("managed scale verify={}\n", ok ? "PASS" : "FAIL");
 
     CUDA_CHECK(cudaFree(a));
     CUDA_CHECK(cudaFree(d_out));

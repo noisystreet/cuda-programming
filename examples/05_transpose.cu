@@ -100,8 +100,10 @@ int main() {
         }
     }
 
-    std::printf("Transpose %dx%d: %s\n", rows, cols, ok ? "PASS" : "FAIL");
-    std::printf("  naive: %.3f ms\n  tiled: %.3f ms\n", naive_ms, tiled_ms);
+    std::cout << std::format("Transpose {}x{}: {}\n", rows, cols,
+                             ok ? "PASS" : "FAIL");
+    std::cout << std::format("  naive: {:.3f} ms\n  tiled: {:.3f} ms\n",
+                             naive_ms, tiled_ms);
 
     CUDA_CHECK(cudaEventDestroy(start));
     CUDA_CHECK(cudaEventDestroy(stop));

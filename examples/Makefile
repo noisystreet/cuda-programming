@@ -1,7 +1,7 @@
 CUDA_HOME ?= /usr/local/cuda
 NVCC ?= $(CUDA_HOME)/bin/nvcc
 ARCH ?= sm_89
-NVCCFLAGS ?= -O2 -std=c++17 -arch=$(ARCH)
+NVCCFLAGS ?= -O2 -std=c++20 -arch=$(ARCH)
 
 # driver_kernel.cu 只用来生成 kernel 模块，供 12_driver_api 加载，
 # 不单独链接成可执行文件

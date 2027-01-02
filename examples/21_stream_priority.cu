@@ -75,8 +75,8 @@ int main() {
         int flag = 0;
         CUDA_CHECK(
             cudaMemcpy(&flag, d_flag, sizeof(int), cudaMemcpyDeviceToHost));
-        std::printf("cross-stream event dep verify=%s\n",
-                    flag == 1 ? "PASS" : "FAIL");
+        std::cout << std::format("cross-stream event dep verify={}\n",
+                                 flag == 1 ? "PASS" : "FAIL");
         ok &= (flag == 1);
 
         CUDA_CHECK(cudaEventDestroy(ready));
@@ -141,11 +141,12 @@ int main() {
         // 这里只校验计算结果有效（每轮都写入了值），不校验"谁一定先完成"——
         // 优先级是调度偏好，不是硬保证
         const bool sum_ok = (sum > 0.0f);
-        std::printf("priority range %d..%d (low=%d high=%d)\n", greatest, least,
-                    lo_prio, hi_prio);
-        std::printf("low-priority stream  %7.3f ms\n", low_ms);
-        std::printf("high-priority stream %7.3f ms\n", high_ms);
-        std::printf("priority run verify=%s\n", sum_ok ? "PASS" : "FAIL");
+        std::cout << std::format("priority range {}..{} (low={} high={})\n",
+                                 greatest, least, lo_prio, hi_prio);
+        std::cout << std::format("low-priority stream  {:7.3f} ms\n", low_ms);
+        std::cout << std::format("high-priority stream {:7.3f} ms\n", high_ms);
+        std::cout << std::format("priority run verify={}\n",
+                                 sum_ok ? "PASS" : "FAIL");
         ok &= sum_ok;
 
         CUDA_CHECK(cudaEventDestroy(t0));
@@ -156,6 +157,6 @@ int main() {
         CUDA_CHECK(cudaFree(d_sum));
     }
 
-    std::printf("overall: %s\n", ok ? "PASS" : "FAIL");
+    std::cout << std::format("overall: {}\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }

@@ -73,8 +73,9 @@ int main() {
             cudaMemcpy(&sum, d_sum, sizeof(long long), cudaMemcpyDeviceToHost));
         const float ms = time_ms(run);
         const bool sum_ok = (sum == ref_sum);
-        std::printf("cub device-reduce       %8.3f ms  verify=%s\n", ms,
-                    sum_ok ? "PASS" : "FAIL");
+        std::cout << std::format(
+            "cub device-reduce       {:8.3f} ms  verify={}\n", ms,
+            sum_ok ? "PASS" : "FAIL");
         ok &= sum_ok;
 
         CUDA_CHECK(cudaFree(temp));
@@ -110,8 +111,9 @@ int main() {
                 break;
             }
         }
-        std::printf("cub inclusive-scan      %8.3f ms  verify=%s\n", ms,
-                    scan_ok ? "PASS" : "FAIL");
+        std::cout << std::format(
+            "cub inclusive-scan      {:8.3f} ms  verify={}\n", ms,
+            scan_ok ? "PASS" : "FAIL");
         ok &= scan_ok;
 
         CUDA_CHECK(cudaFree(temp));
@@ -152,8 +154,9 @@ int main() {
         }
         const bool sort_ok = std::is_sorted(h_sorted.begin(), h_sorted.end()) &&
                              sorted_sum == ref_sum;
-        std::printf("cub radix-sort          %8.3f ms  verify=%s\n", ms,
-                    sort_ok ? "PASS" : "FAIL");
+        std::cout << std::format(
+            "cub radix-sort          {:8.3f} ms  verify={}\n", ms,
+            sort_ok ? "PASS" : "FAIL");
         ok &= sort_ok;
 
         CUDA_CHECK(cudaFree(temp));
@@ -173,14 +176,15 @@ int main() {
         const float ms = time_ms(run);
         const bool sort_ok = thrust::is_sorted(d_vec.begin(), d_vec.end());
 
-        std::printf("thrust sort             %8.3f ms  verify=%s\n", ms,
-                    sort_ok ? "PASS" : "FAIL");
-        std::printf("thrust reduce           verify=%s\n",
-                    reduce_ok ? "PASS" : "FAIL");
+        std::cout << std::format(
+            "thrust sort             {:8.3f} ms  verify={}\n", ms,
+            sort_ok ? "PASS" : "FAIL");
+        std::cout << std::format("thrust reduce           verify={}\n",
+                                 reduce_ok ? "PASS" : "FAIL");
         ok &= reduce_ok && sort_ok;
     }
 
     CUDA_CHECK(cudaFree(d_in));
-    std::printf("overall: %s\n", ok ? "PASS" : "FAIL");
+    std::cout << std::format("overall: {}\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }

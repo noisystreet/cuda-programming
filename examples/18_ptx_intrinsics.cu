@@ -179,11 +179,13 @@ int main() {
         for (bool u : used) {
             used_sms += u ? 1 : 0;
         }
-        std::printf("smid: %d/%d SMs used, SM clock %.1f MHz, clock64=%llu, "
-                    "laneid ok=%d\n",
-                    used_sms, sm_count, static_cast<double>(clock_khz) / 1000.0,
-                    h_clock[0], regs_ok ? 1 : 0);
-        std::printf("special-regs    verify=%s\n", regs_ok ? "PASS" : "FAIL");
+        std::cout << std::format("smid: {}/{} SMs used, SM clock {:.1f} MHz, "
+                                 "clock64={}, laneid ok={}\n",
+                                 used_sms, sm_count,
+                                 static_cast<double>(clock_khz) / 1000.0,
+                                 h_clock[0], regs_ok ? 1 : 0);
+        std::cout << std::format("special-regs    verify={}\n",
+                                 regs_ok ? "PASS" : "FAIL");
         ok &= regs_ok;
 
         CUDA_CHECK(cudaFree(d_smid));
@@ -220,8 +222,9 @@ int main() {
             expected += h_in[i];
         }
         bool shfl_ok = (h_builtin[0] == expected) && (h_builtin == h_ptx);
-        std::printf("shfl vs builtin verify=%s (warp0 sum %d, ref %d)\n",
-                    shfl_ok ? "PASS" : "FAIL", h_builtin[0], expected);
+        std::cout << std::format(
+            "shfl vs builtin verify={} (warp0 sum {}, ref {})\n",
+            shfl_ok ? "PASS" : "FAIL", h_builtin[0], expected);
         ok &= shfl_ok;
 
         CUDA_CHECK(cudaFree(d_in));
@@ -263,8 +266,9 @@ int main() {
             }
             const float ms = time_ms(kernel);
             const double gbps = 2.0 * bytes / (ms * 1e6);
-            std::printf("%-12s %7.3f ms  %7.1f GB/s  verify=%s\n", name, ms,
-                        gbps, same ? "PASS" : "FAIL");
+            std::cout << std::format(
+                "{:<12} {:7.3f} ms  {:7.1f} GB/s  verify={}\n", name, ms, gbps,
+                same ? "PASS" : "FAIL");
             return same;
         };
 
@@ -277,6 +281,6 @@ int main() {
         CUDA_CHECK(cudaFree(d_out));
     }
 
-    std::printf("overall: %s\n", ok ? "PASS" : "FAIL");
+    std::cout << std::format("overall: {}\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }

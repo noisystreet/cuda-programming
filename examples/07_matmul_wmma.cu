@@ -80,8 +80,8 @@ int main() {
         }
     }
     bool ok = max_diff < 1e-2f;
-    std::printf("WMMA MatMul %dx%dx%d: %s (max diff %.4f)\n", m, n, k,
-                ok ? "PASS" : "FAIL", max_diff);
+    std::cout << std::format("WMMA MatMul {}x{}x{}: {} (max diff {:.4f})\n", m,
+                             n, k, ok ? "PASS" : "FAIL", max_diff);
 
     CUDA_CHECK(cudaFree(d_a));
     CUDA_CHECK(cudaFree(d_b));

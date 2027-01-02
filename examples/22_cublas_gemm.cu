@@ -10,8 +10,8 @@
     do {                                                                       \
         cublasStatus_t st__ = (call);                                          \
         if (st__ != CUBLAS_STATUS_SUCCESS) {                                   \
-            std::fprintf(stderr, "cuBLAS error %d at %s:%d\n", (int)st__,      \
-                         __FILE__, __LINE__);                                  \
+            std::cerr << std::format("cuBLAS error {} at {}:{}\n", (int)st__,  \
+                                     __FILE__, __LINE__);                      \
             std::exit(EXIT_FAILURE);                                           \
         }                                                                      \
     } while (0)
@@ -107,12 +107,14 @@ int main() {
             max_rel =
                 std::max(max_rel, diff / std::max(1.0, std::fabs(h_ref[i])));
         }
-        std::printf("%-10s %8.3f ms  %7.2f TFLOPS  max-rel %.3e\n", name, ms,
-                    flops / (ms * 1e9), max_rel);
+        std::cout << std::format(
+            "{:<10} {:8.3f} ms  {:7.2f} TFLOPS  max-rel {:.3e}\n", name, ms,
+            flops / (ms * 1e9), max_rel);
         return max_rel;
     };
 
-    std::printf("cuBLAS SGEMM %dx%dx%d, %d iters\n", kM, kN, kK, kIters);
+    std::cout << std::format("cuBLAS SGEMM {}x{}x{}, {} iters\n", kM, kN, kK,
+                             kIters);
     const double rel_fp32 = run("fp32");
 
     // TF32 模式：Tensor Core 直接吃 FP32 数据，尾数截到 10 位
@@ -120,7 +122,7 @@ int main() {
     const double rel_tf32 = run("tf32");
 
     const bool ok = rel_fp32 < 1e-5 && rel_tf32 < 5e-3;
-    std::printf("precision sanity: %s\n", ok ? "PASS" : "FAIL");
+    std::cout << std::format("precision sanity: {}\n", ok ? "PASS" : "FAIL");
 
     CUBLAS_CHECK(cublasDestroy(handle));
     CUDA_CHECK(cudaFree(d_a));

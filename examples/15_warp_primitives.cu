@@ -104,8 +104,8 @@ int main() {
         CUDA_CHECK(cudaMemcpy(h_hist.data(), d_hist, kBins * sizeof(int),
                               cudaMemcpyDeviceToHost));
         bool ok = (h_hist == h_ref);
-        std::printf("%-14s %8.3f ms  verify=%s\n", name, ms,
-                    ok ? "PASS" : "FAIL");
+        std::cout << std::format("{:<14} {:8.3f} ms  verify={}\n", name, ms,
+                                 ok ? "PASS" : "FAIL");
         return ok;
     };
 
@@ -130,7 +130,7 @@ int main() {
     });
     ok &= check("hist-warp-agg", agg_ms);
 
-    std::printf("speedup agg/naive: %.2fx\n", naive_ms / agg_ms);
+    std::cout << std::format("speedup agg/naive: {:.2f}x\n", naive_ms / agg_ms);
 
     // 前缀和：block 固定 32 线程，因此每个 block 正好是一个 warp
     const int n_scan = 1 << 20;
@@ -160,7 +160,8 @@ int main() {
             break;
         }
     }
-    std::printf("warp-prefix-sum  verify=%s\n", scan_ok ? "PASS" : "FAIL");
+    std::cout << std::format("warp-prefix-sum  verify={}\n",
+                             scan_ok ? "PASS" : "FAIL");
     ok &= scan_ok;
 
     CUDA_CHECK(cudaFree(d_in));

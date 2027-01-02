@@ -36,9 +36,11 @@ __global__ void uniform(const float* in, float* out) {
 int main() {
     cudaDeviceProp prop{};
     CUDA_CHECK(cudaGetDeviceProperties(&prop, 0));
-    std::printf("Device: %s (sm_%d%d)\n", prop.name, prop.major, prop.minor);
-    std::printf("  warp size: %d\n", prop.warpSize);
-    std::printf("  threads per SM: %d\n", prop.maxThreadsPerMultiProcessor);
+    std::cout << std::format("Device: {} (sm_{}{})\n", prop.name, prop.major,
+                             prop.minor);
+    std::cout << std::format("  warp size: {}\n", prop.warpSize);
+    std::cout << std::format("  threads per SM: {}\n",
+                             prop.maxThreadsPerMultiProcessor);
 
     // 每个 SM 起 2 个 block，保证有足够的 warp 可供调度
     const int blocks = prop.multiProcessorCount * 2;
@@ -76,9 +78,9 @@ int main() {
     float uniform_ms = 0.0f;
     CUDA_CHECK(cudaEventElapsedTime(&uniform_ms, start, stop));
 
-    std::printf("divergent: %.3f ms\n", divergent_ms);
-    std::printf("uniform:   %.3f ms\n", uniform_ms);
-    std::printf("ratio:     %.2fx\n", divergent_ms / uniform_ms);
+    std::cout << std::format("divergent: {:.3f} ms\n", divergent_ms);
+    std::cout << std::format("uniform:   {:.3f} ms\n", uniform_ms);
+    std::cout << std::format("ratio:     {:.2f}x\n", divergent_ms / uniform_ms);
 
     CUDA_CHECK(cudaEventDestroy(start));
     CUDA_CHECK(cudaEventDestroy(stop));

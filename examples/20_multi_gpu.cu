@@ -35,15 +35,15 @@ int main() {
     // 1. 枚举设备，并检查任意两块卡之间能否直接用对方的显存地址
     int count = 0;
     CUDA_CHECK(cudaGetDeviceCount(&count));
-    std::printf("visible devices: %d\n", count);
+    std::cout << std::format("visible devices: {}\n", count);
     bool ok = (count > 0);
 
     for (int d = 0; d < count; ++d) {
         cudaDeviceProp prop{};
         CUDA_CHECK(cudaGetDeviceProperties(&prop, d));
-        std::printf(
-            "[%d] %-28s SMs=%2d mem=%5.1f GB cc=%d.%d pci=%04x:%02x.0\n", d,
-            prop.name, prop.multiProcessorCount,
+        std::cout << std::format(
+            "[{}] {:<28} SMs={:2} mem={:5.1f} GB cc={}.{} pci={:04}:{:02}.0\n",
+            d, prop.name, prop.multiProcessorCount,
             static_cast<double>(prop.totalGlobalMem) / (1ull << 30), prop.major,
             prop.minor, prop.pciDomainID, prop.pciBusID);
     }
@@ -61,16 +61,16 @@ int main() {
         }
     }
     for (int i = 0; i < count; ++i) {
-        std::printf("peer from %d:", i);
+        std::cout << std::format("peer from {}:", i);
         for (int j = 0; j < count; ++j) {
-            std::printf(" %d", peer[i][j]);
+            std::cout << std::format(" {}", peer[i][j]);
         }
-        std::printf("\n");
+        std::cout << std::format("\n");
     }
 
     if (count < 2) {
-        std::printf("single GPU: peer-copy path skipped\n");
-        std::printf("overall: %s\n", ok ? "PASS" : "FAIL");
+        std::cout << std::format("single GPU: peer-copy path skipped\n");
+        std::cout << std::format("overall: {}\n", ok ? "PASS" : "FAIL");
         return ok ? 0 : 1;
     }
 
@@ -118,14 +118,15 @@ int main() {
 
     const float ms = time_ms(copy);
     const double gbps = static_cast<double>(kBytes) / (ms * 1e6);
-    std::printf("peer-copy 0->1 %7.3f ms %7.1f GB/s verify=%s\n", ms, gbps,
-                same ? "PASS" : "FAIL");
+    std::cout << std::format(
+        "peer-copy 0->1 {:7.3f} ms {:7.1f} GB/s verify={}\n", ms, gbps,
+        same ? "PASS" : "FAIL");
     ok &= same;
 
     CUDA_CHECK(cudaFree(d_src));
     CUDA_CHECK(cudaFree(d_dst));
     CUDA_CHECK(cudaStreamDestroy(stream));
 
-    std::printf("overall: %s\n", ok ? "PASS" : "FAIL");
+    std::cout << std::format("overall: {}\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }
