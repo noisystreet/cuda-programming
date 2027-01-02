@@ -15,7 +15,9 @@ CUDA 软件栈从下到上大致为：
 
 层与层之间是调用依赖关系，越靠下越稳定、越靠上越易变：
 
-.. mermaid:: _static/cuda_stack.mmd
+.. container:: mermaid-narrow
+
+   .. mermaid:: _static/cuda_stack.mmd
 
 运行 CUDA 程序至少需要驱动和 runtime，开发 CUDA 程序则需要安装 Toolkit。各版本软件栈的对应关系可参考 https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html 。
 
